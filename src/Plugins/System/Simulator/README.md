@@ -24,13 +24,21 @@ it has now.
 
 Besides the detected X-Plane installations, the `Type` option offers `apx-fdm`: the built-in flight
 dynamics ([`fdm`](apx-fdm/README.md)), one process for all instances (up to `10`). It is launched by
-this plugin with the start point taken from the first runway of the current mission (threshold, its
-heading and `MSL`, the unit home reference when the runway altitude is `default`). The mission is taken from the current unit, or from any other one that has a runway;
-when no unit is connected yet the point of the previous launch is used, so that the aircraft do not
-appear at the app default point on the first start. X-Plane is not
-needed and is not started. Stray `apx-fdm` apps are killed on start, as the SIL nodes are: one left
-running from a manual session keeps the UDP ports and serves its own start point, so the aircraft
-would appear somewhere else than the mission runway.
+this plugin with the start point taken, in this order, from:
+
+1. the first runway of the `LOCAL` mission, i.e. the mission edited in the GCS without a vehicle:
+   its threshold, heading and `MSL`. The missions of the connected units are not looked at. With
+   `MSL` set to `default` the unit home reference is used, and while that is unknown the altitude
+   of the previous launch at the same runway is kept, so that the ground does not drop to the sea
+   level;
+2. the point of the previous launch, kept in the GCS preferences;
+3. the `apx-fdm` default point.
+
+The console says which one was used. The autopilot checks the takeoff against the mission stored
+in the node, so upload the `LOCAL` mission to the node when they differ: the aircraft has to stand
+on the runway the node knows. X-Plane is not needed and is not started. Stray `apx-fdm` apps are
+killed on start, as the SIL nodes are: one left running from a manual session keeps the UDP ports
+and serves its own start point, so the aircraft would appear somewhere else than the mission runway.
 
 The `Model` option selects the aircraft, i.e. one of the `*.fdm` files bundled with the GCS
 (`resources/fdm`) or placed by the user into `Documents/UAVOS/FDM`. The user file of

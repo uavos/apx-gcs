@@ -534,20 +534,28 @@ bool Simulator::unitStartPoint(Unit *unit, QGeoCoordinate &p, double &hdg) const
                 hmsl = f->value().toDouble();
         }
     }
+    if (hmsl == 0) {
+        // the node has no position fix yet (apx-fdm is started after the SIL
+        // nodes), so the reference is unknown: keep the altitude of the
+        // previous launch when it was at the same runway
+        QGeoCoordinate prev;
+        double prev_hdg{};
+        if (loadStartPoint(prev, prev_hdg) && prev.distanceTo(p) < same_runway_dist)
+            hmsl = prev.altitude();
+    }
     p.setAltitude(hmsl);
 
     return true;
 }
 
-bool Simulator::missionStartPoint(QGeoCoordinate &p, double &hdg) const
+bool Simulator::localStartPoint(QGeoCoordinate &p, double &hdg) const
 {
-    // the current unit first, then any other one with a runway in its mission
-    if (unitStartPoint(Fleet::instance()->current(), p, hdg))
-        return true;
-
+    // the mission of the LOCAL unit, i.e. the one edited in the GCS without a
+    // vehicle; the missions of the connected units are not looked at
     for (auto f : Fleet::instance()->facts()) {
-        if (unitStartPoint(qobject_cast<Unit *>(f), p, hdg))
-            return true;
+        auto unit = qobject_cast<Unit *>(f);
+        if (unit && unit->isLocal())
+            return unitStartPoint(unit, p, hdg);
     }
     return false;
 }
@@ -555,9 +563,17 @@ bool Simulator::missionStartPoint(QGeoCoordinate &p, double &hdg) const
 void Simulator::saveStartPoint(const QGeoCoordinate &p, double hdg) const
 {
     const QString grp = "simulator";
+    auto alt = p.altitude();
+    if (alt == 0) {
+        // an unknown altitude must not erase the known one of the same runway
+        QGeoCoordinate prev;
+        double prev_hdg{};
+        if (loadStartPoint(prev, prev_hdg) && prev.distanceTo(p) < same_runway_dist)
+            alt = prev.altitude();
+    }
     AppPrefs::instance()->saveValue("start_lat", p.latitude(), grp);
     AppPrefs::instance()->saveValue("start_lon", p.longitude(), grp);
-    AppPrefs::instance()->saveValue("start_alt", p.altitude(), grp);
+    AppPrefs::instance()->saveValue("start_alt", alt, grp);
     AppPrefs::instance()->saveValue("start_hdg", hdg, grp);
 }
 
@@ -581,14 +597,33 @@ bool Simulator::loadStartPoint(QGeoCoordinate &p, double &hdg) const
 
 void Simulator::launchFdm()
 {
-    stopFdm();
-    fdmKill();
-
     auto fdm_path = QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(fdm_executable);
     if (!QFile::exists(fdm_path)) {
         apxMsgW() << tr("Flight dynamics app unavailable").append(":") << fdm_path;
         return;
     }
+
+    // the runway of the LOCAL mission, then the point of the previous launch,
+    // then the apx-fdm default
+    QGeoCoordinate p;
+    double hdg{};
+    if (localStartPoint(p, hdg)) {
+        apxMsg() << tr("Start point: LOCAL runway");
+        saveStartPoint(p, hdg);
+    } else if (loadStartPoint(p, hdg)) {
+        apxMsg() << tr("Start point: previous launch");
+    } else {
+        apxMsgW() << tr("Start point: default");
+    }
+    launchFdmAt(p, hdg);
+}
+
+void Simulator::launchFdmAt(const QGeoCoordinate &p, double hdg)
+{
+    stopFdm();
+    fdmKill();
+
+    auto fdm_path = QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(fdm_executable);
 
     int count = f_instances->value().toInt();
     if (count < 1)
@@ -600,17 +635,6 @@ void Simulator::launchFdm()
     const auto model = modelFile();
     if (!model.isEmpty())
         args << "--model" << model;
-
-    QGeoCoordinate p;
-    double hdg{};
-    if (missionStartPoint(p, hdg)) {
-        saveStartPoint(p, hdg);
-    } else if (loadStartPoint(p, hdg)) {
-        // no unit is connected yet, i.e. no mission to take the runway from
-        apxMsg() << tr("Starting at the runway of the previous launch");
-    } else {
-        apxMsgW() << tr("No runway in mission, flight dynamics starts at its default point");
-    }
 
     if (p.isValid()) {
         args << "--lat" << QString::number(p.latitude(), 'f', 8);

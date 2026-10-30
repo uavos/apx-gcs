@@ -81,6 +81,10 @@ private:
     // built-in flight dynamics (apx-fdm), serves all instances at once
     QProcess *_fdm{};
 
+    // a start point this close to the previous one is the same runway
+    static constexpr const double same_runway_dist{1000.0}; // [m]
+    void launchFdmAt(const QGeoCoordinate &p, double hdg);
+
     // SIL node sometimes crashes right after start (posix platform startup race)
     static constexpr const int startup_timeout_ms{10000};
     static constexpr const int max_restarts{3};
@@ -98,7 +102,7 @@ private:
     bool isFdm() const;
     void launchFdm();
     void stopFdm();
-    bool missionStartPoint(QGeoCoordinate &p, double &hdg) const;
+    bool localStartPoint(QGeoCoordinate &p, double &hdg) const;
     bool unitStartPoint(Unit *unit, QGeoCoordinate &p, double &hdg) const;
 
     // the mission is not available until some unit is connected, so the point
