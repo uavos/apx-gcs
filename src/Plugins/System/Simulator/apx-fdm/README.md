@@ -18,10 +18,10 @@ executable. It depends only on the shared `xbus`, `xbus.tcp` and
 apx-fdm [options]
   -n, --count N       number of aircraft / SIL instances (1..10)
                       [auto: serve every SIL node that answers on its ports]
-      --lat DEG       start point latitude
-      --lon DEG       start point longitude
-      --alt M         start point (ground) altitude MSL
-      --hdg DEG       start heading
+      --lat DEG       start point latitude [47.4600972, Seattle-Tacoma]
+      --lon DEG       start point longitude [-122.3078028]
+      --alt M         start point (ground) altitude MSL [132]
+      --hdg DEG       start heading [180.3]
       --spacing M     distance between aircraft along the heading [50]
       --speedup X     simulation time multiplier [1.0]
       --host ADDR     SIL node host to send sensors to [127.0.0.1]

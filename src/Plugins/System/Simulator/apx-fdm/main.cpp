@@ -66,10 +66,12 @@ void on_signal(int)
 struct Options
 {
     int count{0}; // 0 = auto-detect running SIL nodes
-    double lat{47.0};
-    double lon{8.0};
-    double alt{400.0};
-    double hdg{90.0};
+    // default start: Seattle-Tacoma Intl, threshold of the runway of the
+    // default mission (N 47 27'36.35" W 122 18'28.09", 548 m to the south)
+    double lat{47.4600972};
+    double lon{-122.3078028};
+    double alt{132.0};
+    double hdg{180.3};
     double spacing{50.0};
     double speedup{1.0};
     std::string host{"127.0.0.1"};
@@ -89,10 +91,10 @@ void usage(const char *prog)
            "Options:\n"
            "  -n, --count N       number of aircraft / SIL instances (1..%d)\n"
            "                      [auto: serve every SIL node that answers on its ports]\n"
-           "      --lat DEG       start point latitude [47.0]\n"
-           "      --lon DEG       start point longitude [8.0]\n"
-           "      --alt M         start point (ground) altitude MSL [400]\n"
-           "      --hdg DEG       start heading [90]\n"
+           "      --lat DEG       start point latitude [47.4600972, Seattle-Tacoma]\n"
+           "      --lon DEG       start point longitude [-122.3078028]\n"
+           "      --alt M         start point (ground) altitude MSL [132]\n"
+           "      --hdg DEG       start heading [180.3]\n"
            "      --spacing M     distance between aircraft along the heading [50]\n"
            "      --speedup X     simulation time multiplier [1.0]\n"
            "      --host ADDR     SIL node host to send sensors to [127.0.0.1]\n"
