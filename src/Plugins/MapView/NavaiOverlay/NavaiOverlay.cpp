@@ -269,6 +269,12 @@ void NavaiResultModel::addResult(
         );
     }
 
+    while (_items.size() > kMaxResults) {
+        beginRemoveRows(QModelIndex(), 0, 0);
+        _items.removeFirst();
+        endRemoveRows();
+    }
+
     startFadeTimer();
 }
 
@@ -403,6 +409,10 @@ NavaiOverlay::NavaiOverlay(Fact *parent)
     );
 
     f_plan = new NavaiMapPlan(this);
+
+    _camTimer.setSingleShot(true);
+    _camTimer.setInterval(300);
+    connect(&_camTimer, &QTimer::timeout, this, &NavaiOverlay::addTelemetryResult);
     connect(f_plan, &NavaiMapPlan::sendRequested, this, &NavaiOverlay::sendPlanToNode);
 
     if (Fleet::instance()) {
@@ -468,9 +478,14 @@ void NavaiOverlay::bindUnit(Unit *unit)
     if (_unit)
         disconnect(_unit, nullptr, this, nullptr);
 
-    if (f_mapPercent)
-        disconnect(f_mapPercent, nullptr, this, nullptr);
+    for (Fact *bound : {f_mapPercent.data(), f_camLat.data(), f_camLon.data()}) {
+        if (bound)
+            disconnect(bound, nullptr, this, nullptr);
+    }
+    _camTimer.stop();
     f_mapPercent = nullptr;
+    f_resultPercent = nullptr;
+    f_resultError = nullptr;
     f_plan->setDownloadPercent(0);
 
     _unit = unit;
@@ -522,6 +537,16 @@ void NavaiOverlay::bindUnit(Unit *unit)
             },
             &lonKey
         );
+
+    // A position NAVAI recognized is sent to the autopilot and comes back in
+    // its telemetry as est.cam.lat/lon: it is drawn without the network link
+    // to the board, with the confidence (u3) and the error radius (u5).
+    f_resultPercent = factByAnyId(_mandalaFacts, {"est.usr.u3", "mandala.est.usr.u3", "usr.u3"});
+    f_resultError = factByAnyId(_mandalaFacts, {"est.usr.u5", "mandala.est.usr.u5", "usr.u5"});
+    for (Fact *coordinate : {f_camLat.data(), f_camLon.data()}) {
+        if (coordinate)
+            connect(coordinate, &Fact::valueChanged, this, [this]() { _camTimer.start(); });
+    }
 
     // The state of NAVAI comes in the telemetry of the autopilot as user
     // values (navai: pipelines/node/usr.py); u1 is the map download percent.
@@ -874,6 +899,9 @@ void NavaiOverlay::handleDatagram(
         return;
     }
 
+    // the result is drawn here; the same position in the telemetry is not drawn again
+    _lastUdpResultMs = QDateTime::currentMSecsSinceEpoch();
+
     writeCameraFacts(
         lat,
         lon
@@ -910,6 +938,38 @@ void NavaiOverlay::handleDatagram(
         label,
         trajectoryCoordinates
     );
+}
+
+void NavaiOverlay::addTelemetryResult()
+{
+    if (!_active || !f_camLat || !f_camLon)
+        return;
+
+    // with the network link the results come over UDP, with their trajectory
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (_lastUdpResultMs > 0 && now - _lastUdpResultMs < kUdpResultsAliveMs)
+        return;
+
+    const double lat = f_camLat->value().toDouble();
+    const double lon = f_camLon->value().toDouble();
+    const QGeoCoordinate coordinate(lat, lon);
+    // zeros are a unit that has no recognized position yet
+    if (!coordinate.isValid() || (qFuzzyIsNull(lat) && qFuzzyIsNull(lon)))
+        return;
+
+    const double percent = f_resultPercent
+                               ? qBound(0.0, f_resultPercent->value().toDouble(), 100.0)
+                               : 0.0;
+    const double radiusMeters = f_resultError ? qMax(0.0, f_resultError->value().toDouble()) : 0.0;
+    const QString label = QString("%1%").arg(percent, 0, 'f', 0);
+
+    postToGcsConsole(QString("%1 from telemetry, lat=%2 lon=%3 radius=%4 m")
+                         .arg(label)
+                         .arg(lat, 0, 'f', 7)
+                         .arg(lon, 0, 'f', 7)
+                         .arg(radiusMeters, 0, 'f', 0));
+
+    _resultsModel.addResult(lat, lon, percent, radiusMeters, label, QVariantList());
 }
 
 void NavaiOverlay::handleTileGrid(const QJsonObject &packet)

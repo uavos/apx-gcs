@@ -74,6 +74,9 @@ private:
 
     void startFadeTimer();
 
+    // The oldest results are forgotten: a flight gives one every few seconds.
+    static constexpr int kMaxResults = 100;
+
     QVector<Result> _items;
 
     QTimer _fadeTimer;
@@ -148,6 +151,9 @@ private slots:
     // "Download" of the map plan: the zone goes to the board as parameters of its node.
     void sendPlanToNode();
 
+    // A recognized position came in the telemetry of the autopilot.
+    void addTelemetryResult();
+
 private:
     QString uiDir() const;
 
@@ -190,11 +196,25 @@ private:
     Fact *f_enabled = nullptr;
     NavaiMapPlan *f_plan = nullptr;
 
-    Fact *f_camLat = nullptr;
-    Fact *f_camLon = nullptr;
+    // est.cam.lat/lon of the current unit: the position NAVAI recognized
+    // and sent to the autopilot, back in its telemetry
+    QPointer<Fact> f_camLat;
+    QPointer<Fact> f_camLon;
 
-    // est.usr.u1 of the current unit: the map download percent of the board
+    // The user values NAVAI publishes through the autopilot (navai:
+    // pipelines/node/usr.py): u1 the map download percent, u3 the confidence
+    // of the last recognition in percent, u5 its error in metres.
     QPointer<Fact> f_mapPercent;
+    QPointer<Fact> f_resultPercent;
+    QPointer<Fact> f_resultError;
+
+    // The latitude and the longitude come as two values: the result is taken
+    // when both have arrived.
+    QTimer _camTimer;
+    // When a result last came over UDP; while they come, the same results
+    // are not drawn a second time from the telemetry.
+    qint64 _lastUdpResultMs = 0;
+    static constexpr qint64 kUdpResultsAliveMs = 70000;
 
     QHash<QString, Fact *> _mandalaFacts;
 

@@ -199,8 +199,10 @@ AppPlugin {
                 }
             }
 
+            // The results come over UDP or, without the network link, in
+            // the telemetry of the autopilot: the UDP port is not needed.
             Repeater {
-                model: navaiLayer.navaiActive && navaiLayer.navaiUdpReady
+                model: navaiLayer.navaiActive
                     ? navaiLayer.navai.resultsModel
                     : 0
 
