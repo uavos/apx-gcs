@@ -10,8 +10,13 @@
 #include "NavaiMapGrid.h"
 
 // The plan of a map to build on board: a zone drawn on the map and the
-// settings of navai's map downloader. Nothing is downloaded here; the plan is
-// saved to a JSON file with every tile centre, to be taken to the board.
+// settings of navai's map downloader. Nothing is downloaded here: the plan
+// is the zone, the FOV, the overlap and the altitudes, and it goes to the
+// board through the autopilot, as parameters of the node of the companion
+// computer (NavaiOverlay writes them). The board lays the tiles over the zone
+// itself and downloads the map in the background. The plan can also be saved
+// to a file. The board reports how far its map is; while the map is not ready
+// NAVAI is not to be started.
 class NavaiMapPlan : public Fact
 {
     Q_OBJECT
@@ -19,6 +24,8 @@ class NavaiMapPlan : public Fact
     Q_PROPERTY(QGeoPolygon polygon READ polygon NOTIFY polygonChanged)
     Q_PROPERTY(QGeoCoordinate labelCoordinate READ labelCoordinate NOTIFY polygonChanged)
     Q_PROPERTY(QString summary READ summary NOTIFY summaryChanged)
+    Q_PROPERTY(QString boardStatus READ boardStatus NOTIFY boardStatusChanged)
+    Q_PROPERTY(bool mapReady READ mapReady NOTIFY boardStatusChanged)
 
 public:
     explicit NavaiMapPlan(Fact *parent);
@@ -31,7 +38,10 @@ public:
 
     Fact *f_zone;
     Fact *f_remove;
+    Fact *f_send;
     Fact *f_save;
+
+    Fact *f_status;
 
     Q_INVOKABLE void setZone(const QVariantList &coordinates);
     Q_INVOKABLE void addPoint(QGeoCoordinate c, int n = -1);
@@ -43,6 +53,28 @@ public:
     QGeoCoordinate labelCoordinate() const;
     QString summary() const { return m_summary; }
 
+    // What the board says about its map, one line; empty before the first report.
+    QString boardStatus() const { return m_boardStatus; }
+    // False while the board downloads its map or the download failed.
+    bool mapReady() const { return m_mapReady; }
+    // A map_status packet of the board.
+    void setBoardStatus(const QString &state, qint64 tilesDone, qint64 tilesTotal, const QString &text);
+
+    // What the board gets of the plan: the zone, the altitudes, the camera.
+    // The vertices are rounded the way the node hands them to the board
+    // (a float32 written with six decimals, about 0.1 m), and the tiles shown
+    // here are laid over that zone: the board lays the same ones.
+    QList<QGeoCoordinate> zone() const;
+    QList<double> altitudes() const;
+    double fovDeg() const { return f_fov->value().toDouble(); }
+    double overlap() const { return f_overlap->value().toDouble(); }
+    // True when there is a plan the board can take; says why when not.
+    bool planIsSendable() const;
+
+    // The most the parameters of the node hold (navai's node-config.json).
+    static constexpr int kMaxVertices = 20;
+    static constexpr int kMaxScales = 6;
+
     // The tiles of every scale, lowest altitude first; empty without a zone.
     const QVector<NavaiScalePlan> &scales() const { return _scales; }
     // Colour of a scale on the map and in the summary, the palette of navai's map GUI.
@@ -50,14 +82,18 @@ public:
 
 signals:
     void zoneRequested();
+    // "Download": the plan is to be written to the node of the board.
+    void sendRequested();
     void polygonChanged();
     void summaryChanged();
+    void boardStatusChanged();
     void planChanged();
 
 private slots:
     void updateCamera();
     void updatePolygon();
     void updatePlan();
+    void send();
     void save();
 
 private:
@@ -69,4 +105,8 @@ private:
 
     QVector<NavaiScalePlan> _scales;
     qint64 _tilesCount = 0;
+
+    QString _boardState;
+    QString m_boardStatus;
+    bool m_mapReady = true;
 };

@@ -5,6 +5,10 @@
 #include <App/AppNotify.h>
 #include <Fleet/Fleet.h>
 #include <Fleet/Unit.h>
+#include <Nodes/NodeField.h>
+#include <Nodes/NodeItem.h>
+#include <Nodes/NodeTools.h>
+#include <Nodes/Nodes.h>
 
 #include <QCoreApplication>
 #include <QColor>
@@ -399,6 +403,7 @@ NavaiOverlay::NavaiOverlay(Fact *parent)
     );
 
     f_plan = new NavaiMapPlan(this);
+    connect(f_plan, &NavaiMapPlan::sendRequested, this, &NavaiOverlay::sendPlanToNode);
 
     if (Fleet::instance()) {
         connect(
@@ -762,6 +767,8 @@ void NavaiOverlay::handleDatagram(
     }
 
     const QJsonObject packet = doc.object();
+
+    if(packet.value("type").toString()=="map_status"){handleMapStatus(packet);return;}
     if(packet.value("type").toString()=="tile_grid"){handleTileGrid(packet);return;}
     if(packet.value("type").toString()=="dino_ranking"){handleDinoRanking(packet);return;}
     if(packet.value("type").toString()=="oflow"){handleOpticalFlow(packet);return;}
@@ -1015,6 +1022,130 @@ void NavaiOverlay::handleOpticalFlow(const QJsonObject &packet)
     }
 
     emit opticalTrackChanged();
+}
+
+namespace {
+
+// The map parameters of NAVAI in the node of the companion computer, as
+// navai's node-config.json declares them: the group "map" of the application.
+const char *const kMapGroup = ".map.";
+
+// A parameter of the map group by its name: "points", "lat", ...
+NodeField *mapField(NodeItem *node, const QString &name)
+{
+    const QString suffix = QString::fromLatin1(kMapGroup) + name;
+    for (NodeField *field : node->fields()) {
+        if (field->fpath().endsWith(suffix))
+            return field;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+NodeItem *NavaiOverlay::navaiNode() const
+{
+    if (!_unit || !_unit->f_nodes)
+        return nullptr;
+    for (NodeItem *node : _unit->f_nodes->nodes()) {
+        if (mapField(node, "revision") && mapField(node, "lat") && mapField(node, "lon"))
+            return node;
+    }
+    return nullptr;
+}
+
+void NavaiOverlay::sendPlanToNode()
+{
+    // The plan goes through the autopilot: the zone, the altitudes, the FOV
+    // and the overlap are written into the parameters of the node and its
+    // revision is raised. The NAVAI agent on the board sees the new revision
+    // and downloads the map (navai: pipelines/node/map_download.py).
+    NodeItem *node = navaiNode();
+    if (!node || !node->valid()) {
+        apxMsgW() << tr("NAVAI node is not in the nodes of the unit: sync the nodes and check that the board is on");
+        return;
+    }
+
+    NodeField *revision = mapField(node, "revision");
+    NodeField *points = mapField(node, "points");
+    NodeField *latitudes = mapField(node, "lat");
+    NodeField *longitudes = mapField(node, "lon");
+    NodeField *scales = mapField(node, "scales");
+    NodeField *fov = mapField(node, "fov");
+    NodeField *overlap = mapField(node, "overlap");
+    if (!points || !scales || !fov || !overlap) {
+        apxMsgW() << tr("NAVAI node has no map parameters: update node-config.json on the board");
+        return;
+    }
+
+    const QList<QGeoCoordinate> zone = f_plan->zone();
+    const QList<double> altitudes = f_plan->altitudes();
+    if (zone.size() > latitudes->size() || zone.size() > longitudes->size()
+        || altitudes.size() > scales->size()) {
+        apxMsgW() << tr("Map plan does not fit the parameters of the NAVAI node");
+        return;
+    }
+
+    // the places of the arrays that are not used are cleared
+    for (int i = 0; i < latitudes->size(); ++i) {
+        const bool used = i < zone.size();
+        // degrees as they are: south and west are negative numbers
+        latitudes->child(i)->setValue(used ? zone.at(i).latitude() : 0.0);
+        longitudes->child(i)->setValue(used ? zone.at(i).longitude() : 0.0);
+    }
+    for (int i = 0; i < scales->size(); ++i)
+        scales->child(i)->setValue(i < altitudes.size() ? qRound(altitudes.at(i)) : 0);
+    points->setValue(zone.size());
+    fov->setValue(f_plan->fovDeg());
+    overlap->setValue(f_plan->overlap());
+
+    // a new revision is what tells the board to build: never the same twice, never zero
+    const uint next = revision->value().toUInt() % 65535u + 1u;
+    revision->setValue(next);
+
+    node->upload();
+    apxMsg() << tr("Map plan is written to the NAVAI node: %1 vertices, %2 scales, revision %3")
+                    .arg(zone.size())
+                    .arg(altitudes.size())
+                    .arg(next);
+}
+
+void NavaiOverlay::handleMapStatus(const QJsonObject &packet)
+{
+    // {"type":"map_status","state":"building","tiles_done":120,"tiles_total":400,
+    //  "text":"scale_250m","node":"navai","needs_map":["start","restart"]}
+    f_plan->setBoardStatus(packet.value("state").toString(),
+                           packet.value("tiles_done").toVariant().toLongLong(),
+                           packet.value("tiles_total").toVariant().toLongLong(),
+                           packet.value("text").toString());
+
+    lockMapCommands(packet.value("node").toString(),
+                    packet.value("needs_map").toArray(),
+                    f_plan->mapReady());
+}
+
+void NavaiOverlay::lockMapCommands(const QString &group, const QJsonArray &names, bool mapReady)
+{
+    // The commands of NAVAI are declared by the node of the companion
+    // computer: Nodes > node > Commands > <group>. The board refuses them
+    // itself while its map is not ready; here they are greyed out as well.
+    // The packet comes every few seconds, so commands declared again after a
+    // nodes sync are locked again.
+    if (!_unit || !_unit->f_nodes || group.isEmpty())
+        return;
+
+    for (NodeItem *node : _unit->f_nodes->nodes()) {
+        if (!node->tools || !node->tools->f_usr)
+            continue;
+        Fact *commands = node->tools->f_usr->child(group);
+        if (!commands)
+            continue;
+        for (const QJsonValue &name : names) {
+            Fact *command = commands->child(name.toString());
+            if (command)
+                command->setEnabled(mapReady);
+        }
+    }
 }
 
 QVariantList NavaiOverlay::opticalTrack() const

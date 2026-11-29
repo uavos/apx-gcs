@@ -16,6 +16,7 @@
 #include "NavaiTileMap.h"
 
 class Unit;
+class NodeItem;
 class NavaiResultModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -143,6 +144,9 @@ private slots:
 
     void bindUnit(Unit *unit);
 
+    // "Download" of the map plan: the zone goes to the board as parameters of its node.
+    void sendPlanToNode();
+
 private:
     QString uiDir() const;
 
@@ -159,6 +163,13 @@ private:
     void handleTileGrid(const QJsonObject &);
     void handleDinoRanking(const QJsonObject &);
     void handleOpticalFlow(const QJsonObject &);
+    void handleMapStatus(const QJsonObject &);
+
+    // The node of the companion computer: the one that declares the map parameters of NAVAI.
+    NodeItem *navaiNode() const;
+
+    // NAVAI is not started from the ground while the board has no ready map.
+    void lockMapCommands(const QString &group, const QJsonArray &names, bool mapReady);
 
     double jsonNumber(
         const QJsonObject &obj,

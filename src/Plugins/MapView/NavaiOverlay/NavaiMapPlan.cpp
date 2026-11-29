@@ -129,13 +129,28 @@ NavaiMapPlan::NavaiMapPlan(Fact *parent)
     f_remove = new Fact(this, "remove", tr("Remove zone"), "", Action | Remove);
     connect(f_remove, &Fact::triggered, this, [this]() { setZone({}); });
 
-    f_save = new Fact(this,
-                      "save",
+    f_send = new Fact(this,
+                      "send",
                       tr("Download"),
-                      tr("Save the map plan to a file for the board"),
+                      tr("Write the map plan to the board through the autopilot, the board downloads the map"),
                       Action | Apply,
                       "download");
+    connect(f_send, &Fact::triggered, this, &NavaiMapPlan::send, Qt::QueuedConnection);
+
+    f_save = new Fact(this,
+                      "save",
+                      tr("Save to file"),
+                      tr("Save the map plan to a file"),
+                      Action,
+                      "content-save");
     connect(f_save, &Fact::triggered, this, &NavaiMapPlan::save, Qt::QueuedConnection);
+
+    f_status = new Fact(this,
+                        "status",
+                        tr("Board map"),
+                        tr("What the board says about its map"),
+                        Text);
+    f_status->setEnabled(false);
 
     connect(f_camera, &Fact::valueChanged, this, &NavaiMapPlan::updateCamera);
     for (Fact *f : {f_scales, f_fov, f_overlap})
@@ -237,7 +252,7 @@ void NavaiMapPlan::updatePlan()
     _scales.clear();
     _tilesCount = 0;
 
-    const QList<QGeoCoordinate> zone = m_polygon.perimeter();
+    const QList<QGeoCoordinate> zone = this->zone();
     bool ok = false;
     const QList<double> altitudes = parseScales(f_scales->value().toString(), &ok);
 
@@ -271,48 +286,30 @@ void NavaiMapPlan::updatePlan()
     }
 
     f_remove->setEnabled(!zone.isEmpty());
+    f_send->setEnabled(_tilesCount > 0);
     f_save->setEnabled(_tilesCount > 0);
     emit planChanged();
 }
 
 QJsonObject NavaiMapPlan::toPlanJson() const
 {
-    const QList<QGeoCoordinate> zone = m_polygon.perimeter();
+    const QList<QGeoCoordinate> zone = this->zone();
 
     QJsonArray jsZone;
     for (const QGeoCoordinate &c : zone)
         jsZone.append(QJsonObject{{"latitude", c.latitude()}, {"longitude", c.longitude()}});
 
-    // every scale lists its tile centres with the keys of navai's own map
-    // manifest, so the board only has to download them
+    // The plan is the zone and the altitudes, the tiles are not in it: the
+    // board lays them over the zone on the same lattice (navai's
+    // map/ground_plan.py), so the plan stays a few hundred bytes. What a
+    // scale comes to here is written beside its altitude for the reader.
     QJsonArray jsScales;
     for (const NavaiScalePlan &scale : _scales) {
-        QJsonArray jsTiles;
-        for (const NavaiGridSpan &span : scale.spans) {
-            for (int x = span.x0; x <= span.x1; ++x) {
-                double latitude = 0.0;
-                double longitude = 0.0;
-                NavaiMapGrid::tileCenter(zone.first(),
-                                         scale.strideM,
-                                         x,
-                                         span.y,
-                                         &latitude,
-                                         &longitude);
-                jsTiles.append(QJsonObject{
-                    {"latitude", latitude},
-                    {"longitude", longitude},
-                    {"grid_x2", 2 * x},
-                    {"grid_y2", 2 * span.y},
-                });
-            }
-        }
         jsScales.append(QJsonObject{
             {"altitude_m", scale.altitudeM},
             {"footprint_m", scale.footprintM},
-            {"overlap", scale.overlap},
             {"grid_step_m", scale.strideM},
             {"tiles_count", scale.tilesCount},
-            {"tiles", jsTiles},
         });
     }
 
@@ -331,18 +328,101 @@ QJsonObject NavaiMapPlan::toPlanJson() const
     };
 }
 
-void NavaiMapPlan::save()
+bool NavaiMapPlan::planIsSendable() const
 {
     if (_tilesCount <= 0) {
         apxMsgW() << tr("Map plan has no tiles: draw a zone and check the scales");
-        return;
+        return false;
     }
     if (_tilesCount > kMaxTiles) {
         apxMsgW() << tr("Map plan is too large: %1 tiles, the limit is %2")
                          .arg(_tilesCount)
                          .arg(kMaxTiles);
-        return;
+        return false;
     }
+    if (zone().size() > kMaxVertices) {
+        apxMsgW() << tr("Zone has %1 vertices, the board takes %2").arg(zone().size()).arg(kMaxVertices);
+        return false;
+    }
+    if (_scales.size() > kMaxScales) {
+        apxMsgW() << tr("Map plan has %1 scales, the board takes %2").arg(_scales.size()).arg(kMaxScales);
+        return false;
+    }
+    return true;
+}
+
+QList<QGeoCoordinate> NavaiMapPlan::zone() const
+{
+    const auto asTheBoardGetsIt = [](double degrees) {
+        return QString::number(static_cast<double>(static_cast<float>(degrees)), 'f', 6).toDouble();
+    };
+    QList<QGeoCoordinate> zone;
+    for (const QGeoCoordinate &c : m_polygon.perimeter())
+        zone.append(QGeoCoordinate(asTheBoardGetsIt(c.latitude()), asTheBoardGetsIt(c.longitude())));
+    return zone;
+}
+
+QList<double> NavaiMapPlan::altitudes() const
+{
+    QList<double> altitudes;
+    for (const NavaiScalePlan &scale : _scales)
+        altitudes.append(scale.altitudeM);
+    return altitudes;
+}
+
+void NavaiMapPlan::send()
+{
+    // the plan itself is the zone and a few numbers: NavaiOverlay writes
+    // them to the node of the board, the board lays the tiles out
+    if (planIsSendable())
+        emit sendRequested();
+}
+
+void NavaiMapPlan::setBoardStatus(const QString &state,
+                                  qint64 tilesDone,
+                                  qint64 tilesTotal,
+                                  const QString &text)
+{
+    QString line;
+    if (state == "building") {
+        const qint64 percent = tilesTotal > 0 ? 100 * qMin(tilesDone, tilesTotal) / tilesTotal : 0;
+        line = tr("Board map: downloading, %1/%2 tiles (%3%)")
+                   .arg(tilesDone)
+                   .arg(tilesTotal)
+                   .arg(percent);
+    } else if (state == "ready") {
+        line = tr("Board map: ready, %1 tiles").arg(tilesTotal);
+    } else if (state == "failed") {
+        line = tr("Board map: download failed");
+    } else {
+        // a map built on the board by hand has no flag
+        line = tr("Board map: no download status");
+    }
+    if (!text.isEmpty() && state != "ready")
+        line.append(", ").append(text);
+
+    // the console gets a change of the state, the tiles done are in the menu and on the map
+    if (state != _boardState) {
+        _boardState = state;
+        if (state == "failed")
+            apxMsgW() << line;
+        else
+            apxMsg() << line;
+    }
+
+    const bool ready = state != "building" && state != "failed";
+    if (line == m_boardStatus && ready == m_mapReady)
+        return;
+    m_boardStatus = line;
+    m_mapReady = ready;
+    f_status->setValue(line);
+    emit boardStatusChanged();
+}
+
+void NavaiMapPlan::save()
+{
+    if (!planIsSendable())
+        return;
 
     QDir dir(AppDirs::user().absoluteFilePath("Navai"));
     if (!dir.exists())
