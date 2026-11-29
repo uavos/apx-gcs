@@ -175,8 +175,12 @@ private:
     // The node of the companion computer: the one that declares the map parameters of NAVAI.
     NodeItem *navaiNode() const;
 
-    // NAVAI is not started from the ground while the board has no ready map.
-    void lockMapCommands(const QString &group, const QJsonArray &names, bool mapReady);
+    // NAVAI is not started from the ground while the board has no ready map:
+    // its start commands in the nodes tree are greyed out. The board says so
+    // in the telemetry (est.usr.u1, u2) and, with the network link, in
+    // map_status packets; either is enough.
+    void updateMapLock();
+    void lockMapCommands(const QString &group, const QStringList &names, bool mapReady);
 
     double jsonNumber(
         const QJsonObject &obj,
@@ -205,6 +209,7 @@ private:
     // pipelines/node/usr.py): u1 the map download percent, u3 the confidence
     // of the last recognition in percent, u5 its error in metres.
     QPointer<Fact> f_mapPercent;
+    QPointer<Fact> f_systemStatus; // u2: 1 the map is downloaded, 10 the download failed
     QPointer<Fact> f_resultPercent;
     QPointer<Fact> f_resultError;
 
@@ -215,6 +220,17 @@ private:
     // are not drawn a second time from the telemetry.
     qint64 _lastUdpResultMs = 0;
     static constexpr qint64 kUdpResultsAliveMs = 70000;
+
+    // The commands that start NAVAI in the node of the board; a map_status
+    // packet names them, these are the ones of navai's node-config.json.
+    QString _lockGroup = QStringLiteral("navai");
+    QStringList _lockNames = {QStringLiteral("start"), QStringLiteral("restart")};
+    // What the last map_status packet said and when: an old packet says nothing.
+    bool _udpMapReady = true;
+    qint64 _udpMapStatusMs = 0;
+    static constexpr qint64 kUdpMapStatusAliveMs = 15000;
+    // Commands declared again after a nodes sync are locked again.
+    QTimer _lockTimer;
 
     QHash<QString, Fact *> _mandalaFacts;
 

@@ -413,6 +413,10 @@ NavaiOverlay::NavaiOverlay(Fact *parent)
     _camTimer.setSingleShot(true);
     _camTimer.setInterval(300);
     connect(&_camTimer, &QTimer::timeout, this, &NavaiOverlay::addTelemetryResult);
+
+    _lockTimer.setInterval(5000);
+    connect(&_lockTimer, &QTimer::timeout, this, &NavaiOverlay::updateMapLock);
+    _lockTimer.start();
     connect(f_plan, &NavaiMapPlan::sendRequested, this, &NavaiOverlay::sendPlanToNode);
 
     if (Fleet::instance()) {
@@ -478,12 +482,13 @@ void NavaiOverlay::bindUnit(Unit *unit)
     if (_unit)
         disconnect(_unit, nullptr, this, nullptr);
 
-    for (Fact *bound : {f_mapPercent.data(), f_camLat.data(), f_camLon.data()}) {
+    for (Fact *bound : {f_mapPercent.data(), f_systemStatus.data(), f_camLat.data(), f_camLon.data()}) {
         if (bound)
             disconnect(bound, nullptr, this, nullptr);
     }
     _camTimer.stop();
     f_mapPercent = nullptr;
+    f_systemStatus = nullptr;
     f_resultPercent = nullptr;
     f_resultError = nullptr;
     f_plan->setDownloadPercent(0);
@@ -554,9 +559,14 @@ void NavaiOverlay::bindUnit(Unit *unit)
     if (f_mapPercent) {
         connect(f_mapPercent, &Fact::valueChanged, this, [this]() {
             f_plan->setDownloadPercent(qRound(f_mapPercent->value().toDouble()));
+            updateMapLock();
         });
         f_plan->setDownloadPercent(qRound(f_mapPercent->value().toDouble()));
     }
+    f_systemStatus = factByAnyId(_mandalaFacts, {"est.usr.u2", "mandala.est.usr.u2", "usr.u2"});
+    if (f_systemStatus)
+        connect(f_systemStatus, &Fact::valueChanged, this, &NavaiOverlay::updateMapLock);
+    updateMapLock();
 
     postToGcsConsole(
         QString("Mandala facts bound: total=%1 est.cam.lat=%2 key=%3 est.cam.lon=%4 key=%5")
@@ -1194,12 +1204,38 @@ void NavaiOverlay::handleMapStatus(const QJsonObject &packet)
                            packet.value("tiles_total").toVariant().toLongLong(),
                            packet.value("text").toString());
 
-    lockMapCommands(packet.value("node").toString(),
-                    packet.value("needs_map").toArray(),
-                    f_plan->mapReady());
+    // the board names the commands that start NAVAI
+    const QString group = packet.value("node").toString();
+    QStringList names;
+    for (const QJsonValue &name : packet.value("needs_map").toArray())
+        names.append(name.toString());
+    if (!group.isEmpty() && !names.isEmpty()) {
+        _lockGroup = group;
+        _lockNames = names;
+    }
+
+    _udpMapReady = f_plan->mapReady();
+    _udpMapStatusMs = QDateTime::currentMSecsSinceEpoch();
+    updateMapLock();
 }
 
-void NavaiOverlay::lockMapCommands(const QString &group, const QJsonArray &names, bool mapReady)
+void NavaiOverlay::updateMapLock()
+{
+    // The telemetry: the map is being downloaded (u1 above zero, or the
+    // status "map download"), or its download failed (status 10).
+    const int percent = f_mapPercent ? qRound(f_mapPercent->value().toDouble()) : 0;
+    const int status = f_systemStatus ? qRound(f_systemStatus->value().toDouble()) : 0;
+    const bool telemetryBusy = percent > 0 || status == 1 || status == 10;
+
+    // The network: the last map_status packet, while it is fresh.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const bool udpFresh = _udpMapStatusMs > 0 && now - _udpMapStatusMs < kUdpMapStatusAliveMs;
+    const bool udpBusy = udpFresh && !_udpMapReady;
+
+    lockMapCommands(_lockGroup, _lockNames, !(telemetryBusy || udpBusy));
+}
+
+void NavaiOverlay::lockMapCommands(const QString &group, const QStringList &names, bool mapReady)
 {
     // The commands of NAVAI are declared by the node of the companion
     // computer: Nodes > node > Commands > <group>. The board refuses them
@@ -1215,8 +1251,8 @@ void NavaiOverlay::lockMapCommands(const QString &group, const QJsonArray &names
         Fact *commands = node->tools->f_usr->child(group);
         if (!commands)
             continue;
-        for (const QJsonValue &name : names) {
-            Fact *command = commands->child(name.toString());
+        for (const QString &name : names) {
+            Fact *command = commands->child(name);
             if (command)
                 command->setEnabled(mapReady);
         }
