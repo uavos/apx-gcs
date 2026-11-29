@@ -74,8 +74,8 @@ private:
 
     void startFadeTimer();
 
-    // The oldest results are forgotten: a flight gives one every few seconds.
-    static constexpr int kMaxResults = 100;
+    // The map keeps the last results only; the rest is in the telemetry.
+    static constexpr int kMaxResults = 50;
 
     QVector<Result> _items;
 

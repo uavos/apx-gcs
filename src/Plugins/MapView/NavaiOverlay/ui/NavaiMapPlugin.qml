@@ -17,12 +17,9 @@ AppPlugin {
             property var baseMap: ui.map
             property var navai: apx.tools.navai
             property int mapRevision: 0
-            property real trajectoryLineWidth: 2
-            property real trajectoryEndpointDiameter: 8
+            property real trajectoryLineWidth: 1
+            property real trajectoryEndpointDiameter: 5
             property real opticalLineWidth: 3
-            // Labels only become useful when the operator is close enough to
-            // inspect an individual result.
-            property real resultDetailsMinZoom: 16
             // 250 m cells are readable from roughly 5 km map scale, but are
             // completely hidden when zooming out farther.
             property real tileGridMinZoom: 8
@@ -219,10 +216,11 @@ AppPlugin {
                     required property bool latest
 
                     property var trajectoryMap: null
-                    property bool detailsVisible: latest ||
-                        (navaiLayer.baseMap &&
-                         navaiLayer.baseMap.zoomLevel >=
-                             navaiLayer.resultDetailsMinZoom)
+                    // Only the latest result is drawn in full: its label, its
+                    // error circle and its trajectory. The earlier ones stay
+                    // on the map as small half transparent dots, so a long
+                    // flight does not bury the map under labels.
+                    property bool detailsVisible: latest
 
                     function attachTrajectory()
                     {
@@ -257,7 +255,8 @@ AppPlugin {
                     MapCircle {
                         id: errorCircle
 
-                        visible: resultItem.validCoordinate && resultItem.radiusMeters > 0
+                        visible: resultItem.latest && resultItem.validCoordinate &&
+                                 resultItem.radiusMeters > 0
                         opacity: resultItem.itemOpacity
                         z: 99995
                         center: resultItem.centerCoord
@@ -278,8 +277,9 @@ AppPlugin {
                     MapPolyline {
                         id: trajectoryLine
 
-                        visible: resultItem.trajectoryCoordinates.length > 1
-                        opacity: resultItem.itemOpacity
+                        visible: resultItem.latest &&
+                                 resultItem.trajectoryCoordinates.length > 1
+                        opacity: resultItem.itemOpacity * 0.7
                         z: 99999
                         line.width: navaiLayer.trajectoryLineWidth
                         line.color: "#ff7a00"
@@ -289,8 +289,9 @@ AppPlugin {
                     MapQuickItem {
                         id: trajectoryEndpoint
 
-                        visible: resultItem.trajectoryCoordinates.length > 0
-                        opacity: resultItem.itemOpacity
+                        visible: resultItem.latest &&
+                                 resultItem.trajectoryCoordinates.length > 0
+                        opacity: resultItem.itemOpacity * 0.7
                         z: 100000
                         anchorPoint.x: endpointDot.width / 2
                         anchorPoint.y: endpointDot.height / 2
