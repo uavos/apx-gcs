@@ -26,6 +26,7 @@ class NavaiMapPlan : public Fact
     Q_PROPERTY(QString summary READ summary NOTIFY summaryChanged)
     Q_PROPERTY(QString boardStatus READ boardStatus NOTIFY boardStatusChanged)
     Q_PROPERTY(bool mapReady READ mapReady NOTIFY boardStatusChanged)
+    Q_PROPERTY(int downloadPercent READ downloadPercent NOTIFY downloadPercentChanged)
 
 public:
     explicit NavaiMapPlan(Fact *parent);
@@ -57,6 +58,11 @@ public:
     QString boardStatus() const { return m_boardStatus; }
     // False while the board downloads its map or the download failed.
     bool mapReady() const { return m_mapReady; }
+    // The map download of the board as the autopilot telemetry carries it
+    // (est.usr.u1): 0 is not downloading, 1 to 100 the percent done. It comes
+    // without the network link to the board.
+    int downloadPercent() const { return m_downloadPercent; }
+    void setDownloadPercent(int percent);
     // A map_status packet of the board.
     void setBoardStatus(const QString &state, qint64 tilesDone, qint64 tilesTotal, const QString &text);
 
@@ -87,6 +93,7 @@ signals:
     void polygonChanged();
     void summaryChanged();
     void boardStatusChanged();
+    void downloadPercentChanged();
     void planChanged();
 
 private slots:
@@ -109,4 +116,5 @@ private:
     QString _boardState;
     QString m_boardStatus;
     bool m_mapReady = true;
+    int m_downloadPercent = 0;
 };

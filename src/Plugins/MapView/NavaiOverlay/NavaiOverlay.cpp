@@ -468,6 +468,11 @@ void NavaiOverlay::bindUnit(Unit *unit)
     if (_unit)
         disconnect(_unit, nullptr, this, nullptr);
 
+    if (f_mapPercent)
+        disconnect(f_mapPercent, nullptr, this, nullptr);
+    f_mapPercent = nullptr;
+    f_plan->setDownloadPercent(0);
+
     _unit = unit;
     _mandalaFacts.clear();
     f_camLat = nullptr;
@@ -517,6 +522,16 @@ void NavaiOverlay::bindUnit(Unit *unit)
             },
             &lonKey
         );
+
+    // The state of NAVAI comes in the telemetry of the autopilot as user
+    // values (navai: pipelines/node/usr.py); u1 is the map download percent.
+    f_mapPercent = factByAnyId(_mandalaFacts, {"est.usr.u1", "mandala.est.usr.u1", "usr.u1"});
+    if (f_mapPercent) {
+        connect(f_mapPercent, &Fact::valueChanged, this, [this]() {
+            f_plan->setDownloadPercent(qRound(f_mapPercent->value().toDouble()));
+        });
+        f_plan->setDownloadPercent(qRound(f_mapPercent->value().toDouble()));
+    }
 
     postToGcsConsole(
         QString("Mandala facts bound: total=%1 est.cam.lat=%2 key=%3 est.cam.lon=%4 key=%5")

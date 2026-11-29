@@ -419,6 +419,22 @@ void NavaiMapPlan::setBoardStatus(const QString &state,
     emit boardStatusChanged();
 }
 
+void NavaiMapPlan::setDownloadPercent(int percent)
+{
+    percent = qBound(0, percent, 100);
+    if (percent == m_downloadPercent)
+        return;
+
+    // the console gets the start and the end, the bar on the map the rest
+    if (m_downloadPercent == 0)
+        apxMsg() << tr("Board map: download started");
+    else if (percent == 0)
+        apxMsg() << tr("Board map: download is over");
+
+    m_downloadPercent = percent;
+    emit downloadPercentChanged();
+}
+
 void NavaiMapPlan::save()
 {
     if (!planIsSendable())

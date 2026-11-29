@@ -8,6 +8,7 @@
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QPointer>
 #include <QTimer>
 #include <QUdpSocket>
 #include <QtCore>
@@ -191,6 +192,9 @@ private:
 
     Fact *f_camLat = nullptr;
     Fact *f_camLon = nullptr;
+
+    // est.usr.u1 of the current unit: the map download percent of the board
+    QPointer<Fact> f_mapPercent;
 
     QHash<QString, Fact *> _mandalaFacts;
 

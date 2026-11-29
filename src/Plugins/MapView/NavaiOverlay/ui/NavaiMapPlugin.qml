@@ -103,6 +103,45 @@ AppPlugin {
                 }
             }
 
+            // The map download of the board, from the autopilot telemetry
+            // (est.usr.u1): shown at the top of the map while it runs.
+            Rectangle {
+                id: downloadBar
+
+                readonly property int percent: navaiLayer.navaiAvailable
+                    ? navaiLayer.navai.mapPlan.downloadPercent
+                    : 0
+
+                visible: percent > 0
+                anchors.top: parent.top
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.topMargin: 8
+                width: 260
+                height: 22
+                radius: 3
+                z: 100001
+                color: Qt.rgba(0.0, 0.08, 0.30, 0.8)
+                border.color: "#2962FF"
+                border.width: 1
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 2
+                    width: (parent.width - 4) * downloadBar.percent / 100
+                    radius: 2
+                    color: "#2962FF"
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: qsTr("NAVAI map download: %1%").arg(downloadBar.percent)
+                    color: "white"
+                    font.pixelSize: 11
+                }
+            }
+
             // The tile grid and the DINO scores, painted in one pass from the
             // map copy kept by the plugin, so a huge map costs no QML items.
             NavaiHeatmap {
