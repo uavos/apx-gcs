@@ -41,9 +41,6 @@ private:
     QString _repo;
     QVersionNumber _latest;
 
-    QJsonArray _releases; // pages collected by requestReleases
-    int _releasesPages{};
-
     QNetworkAccessManager _net;
     QNetworkReply *_reply{};
     QNetworkReply *request(QUrl url);
@@ -55,16 +52,12 @@ private slots:
     void responseError(QString msg);
     void responseLatestVersionInfo();
     void responseReleaseInfo();
-    void responseReleases();
-    void requestReleasesPage(QUrl url);
     void responseDownload();
     void responseDownloadProgress(qint64 bytesReceived, qint64 bytesTotal);
 
 public slots:
     void requestLatestVersionInfo();
     void requestReleaseInfo(QString tag);
-    // all releases of the repository (api.github.com/repos/<repo>/releases)
-    void requestReleases();
 
     void requestDownload(QUrl url);
     void requestDownloadAsset(QString assetName, QString tag);
@@ -78,7 +71,6 @@ signals:
     void latestVersionInfo(QVersionNumber version, QString tag);
 
     void releaseInfo(QJsonDocument json);
-    void releasesInfo(QJsonArray releases);
     void downloadProgress(qint64 bytesReceived, qint64 bytesTotal);
     void downloadFinished(QString assetName, QFile *data);
 };
