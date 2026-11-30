@@ -30,6 +30,11 @@
 
 int main(int argc, char *argv[])
 {
+#if defined(Q_OS_LINUX)
+    if (qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland")
+        qputenv("QSG_NO_VSYNC", "1");
+#endif
+
     QApplication::setAttribute(Qt::AA_CompressHighFrequencyEvents);
 
     AppGcs app(argc,
