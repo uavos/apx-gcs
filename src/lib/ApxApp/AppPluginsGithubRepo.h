@@ -22,15 +22,17 @@
 #pragma once
 
 #include <Fact/Fact.h>
-#include <GithubReleases.h>
+#include <GithubPackages.h>
 #include <QtCore>
 
 /*
  * A third party plugin repository installed from GitHub (or being installed):
  * AppDirs::githubPlugins()/<repo>/<Name>.so with the release info in <repo>/<repo>.json.
- * The release asset <Name>-<os>-<arch>.zip is unpacked into the repository folder.
- * Releases are tagged with the application version plus the plugin build number ([v]11.2.32.1),
- * check() finds the latest release built for the current application version.
+ * The plugin is released as the public package ghcr.io/<owner>/<repo> (GitHub Packages), so the
+ * repository itself may be private. The file <Name>-<os>-<arch>.zip of the package version is
+ * unpacked into the repository folder.
+ * Package versions are tagged with the application version plus the plugin build number
+ * ([v]11.2.32.1), check() finds the latest one built for the current application version.
  */
 class AppPluginsGithubRepo : public Fact
 {
@@ -45,6 +47,8 @@ public:
     auto repo() const { return _repo; }
     auto info() const { return _info; }
     QString url() const;
+    // ghcr.io/<owner>/<repo>
+    QString package() const { return _gh.packageRef(); }
     QDir dir() const;
 
     bool isInstalled() const { return !_info.isEmpty(); }
@@ -66,8 +70,9 @@ public:
 
     // release asset suffixes for this platform, most specific first: linux-x86_64, macos-universal
     static QStringList platformTags();
-    // the asset for this platform: <Name>-<tag>.zip with the library inside (or a bare <Name>-<tag>.so|dylib)
-    static QString pickAsset(const QJsonArray &assets, QString &assetName, QString &pluginName);
+    // the file for this platform among the package version files (manifest layers):
+    // <Name>-<tag>.zip with the library inside (or a bare <Name>-<tag>.so|dylib), returns its digest
+    static QString pickAsset(const QJsonArray &layers, QString &assetName, QString &pluginName);
 
     Fact *f_library{};
     Fact *f_update{};
@@ -91,16 +96,18 @@ private:
     QString _repo;
     QJsonObject _info;
 
-    GithubReleases _gh;
+    GithubPackages _gh;
 
     bool _checked{};
     bool _installAfterCheck{};
+
+    QStringList _candidates; // check: tags for the application version to look into, the latest first
 
     QVersionNumber _latestVersion;
     QString _latestTag;
     QString _latestAsset;
     QString _latestPlugin;
-    QString _latestUrl;
+    QString _latestDigest;
 
     void init();
     void updateStatus();
@@ -108,7 +115,14 @@ private:
     static bool writeInfo(const QString &path, const QJsonObject &info);
     void fail(const QString &msg);
 
+    void checkNext();
+    void checkFinished(const QString &tag,
+                       const QString &asset,
+                       const QString &plugin,
+                       const QString &digest);
+
 private slots:
-    void releasesInfo(QJsonArray releases);
-    void downloadFinished(QString assetName, QFile *data);
+    void tagsInfo(QStringList tags);
+    void manifestInfo(QString tag, QJsonObject manifest);
+    void downloadFinished(QString digest, QFile *data);
 };

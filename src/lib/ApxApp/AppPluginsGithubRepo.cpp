@@ -99,16 +99,18 @@ void AppPluginsGithubRepo::init()
                         Action | Remove | CloseOnTrigger,
                         "delete");
 
-    // GithubReleases
-    connect(&_gh, &GithubReleases::releasesInfo, this, &AppPluginsGithubRepo::releasesInfo);
-    connect(&_gh, &GithubReleases::downloadFinished, this, &AppPluginsGithubRepo::downloadFinished);
-    connect(&_gh, &GithubReleases::downloadProgress, this, [this](qint64 rcv, qint64 total) {
+    // GithubPackages
+    connect(&_gh, &GithubPackages::tagsInfo, this, &AppPluginsGithubRepo::tagsInfo);
+    connect(&_gh, &GithubPackages::manifestInfo, this, &AppPluginsGithubRepo::manifestInfo);
+    connect(&_gh, &GithubPackages::downloadFinished, this, &AppPluginsGithubRepo::downloadFinished);
+    connect(&_gh, &GithubPackages::downloadProgress, this, [this](qint64 rcv, qint64 total) {
         if (total > 0)
             setProgress(static_cast<int>(rcv * 100 / total));
     });
-    connect(&_gh, &GithubReleases::finished, this, [this]() { setProgress(-1); });
-    connect(&_gh, &GithubReleases::error, this, [this](QString msg) {
+    connect(&_gh, &GithubPackages::finished, this, [this]() { setProgress(-1); });
+    connect(&_gh, &GithubPackages::error, this, [this](QString msg) {
         _installAfterCheck = false;
+        _candidates.clear();
         fail(msg);
     });
 
@@ -198,7 +200,7 @@ QStringList AppPluginsGithubRepo::platformTags()
     return tags;
 }
 
-QString AppPluginsGithubRepo::pickAsset(const QJsonArray &assets,
+QString AppPluginsGithubRepo::pickAsset(const QJsonArray &layers,
                                         QString &assetName,
                                         QString &pluginName)
 {
@@ -207,14 +209,17 @@ QString AppPluginsGithubRepo::pickAsset(const QJsonArray &assets,
     for (const auto &tag : platformTags()) {
         for (const auto &ext : exts) {
             const QString suffix = "-" + tag + "." + ext;
-            for (const auto &v : assets) {
+            for (const auto &v : layers) {
                 const auto a = v.toObject();
-                const QString name = a.value("name").toString();
+                const QString name = GithubPackages::layerTitle(a);
                 if (!name.endsWith(suffix, Qt::CaseInsensitive) || name.size() <= suffix.size())
+                    continue;
+                const QString digest = a.value("digest").toString();
+                if (digest.isEmpty())
                     continue;
                 assetName = name;
                 pluginName = AppPlugins::pluginName(name.left(name.size() - suffix.size()));
-                return a.value("browser_download_url").toString();
+                return digest;
             }
         }
     }
@@ -228,39 +233,62 @@ void AppPluginsGithubRepo::check()
     if (busy())
         return;
     setProgress(0);
-    _gh.requestReleases();
+    _gh.requestTags();
 }
 
-void AppPluginsGithubRepo::releasesInfo(QJsonArray releases)
+void AppPluginsGithubRepo::tagsInfo(QStringList tags)
+{
+    // package versions built for the application version (11.2.32.x), the latest first
+    QList<QPair<QVersionNumber, QString>> list;
+    for (const auto &tag : tags) {
+        const auto version = AppPlugins::pluginVersion(tag);
+        if (AppPlugins::isCompatible(version))
+            list.append({version, tag});
+    }
+    std::sort(list.begin(), list.end(), [](const auto &a, const auto &b) {
+        return a.first > b.first;
+    });
+    _candidates.clear();
+    for (const auto &i : list)
+        _candidates.append(i.second);
+
+    checkNext();
+}
+
+// the latest version with a library for this platform: the files are listed in the version manifest
+void AppPluginsGithubRepo::checkNext()
+{
+    if (_candidates.isEmpty()) {
+        checkFinished({}, {}, {}, {});
+        return;
+    }
+    setProgress(0);
+    _gh.requestManifest(_candidates.takeFirst());
+}
+
+void AppPluginsGithubRepo::manifestInfo(QString tag, QJsonObject manifest)
+{
+    QString asset, plugin;
+    const QString digest = pickAsset(manifest.value("layers").toArray(), asset, plugin);
+    if (digest.isEmpty()) {
+        checkNext();
+        return;
+    }
+    _candidates.clear();
+    checkFinished(tag, asset, plugin, digest);
+}
+
+void AppPluginsGithubRepo::checkFinished(const QString &tag,
+                                         const QString &asset,
+                                         const QString &plugin,
+                                         const QString &digest)
 {
     _checked = true;
-    _latestVersion = QVersionNumber();
-    _latestTag.clear();
-    _latestAsset.clear();
-    _latestPlugin.clear();
-    _latestUrl.clear();
-
-    // the latest release built for the application version (11.2.32.x) with a library for this platform
-    for (const auto &v : releases) {
-        const auto r = v.toObject();
-        if (r.value("draft").toBool() || r.value("prerelease").toBool())
-            continue;
-        const QString tag = r.value("tag_name").toString();
-        const auto version = AppPlugins::pluginVersion(tag);
-        if (!AppPlugins::isCompatible(version))
-            continue;
-        if (!_latestVersion.isNull() && version <= _latestVersion)
-            continue;
-        QString asset, plugin;
-        const QString url = pickAsset(r.value("assets").toArray(), asset, plugin);
-        if (url.isEmpty())
-            continue;
-        _latestVersion = version;
-        _latestTag = tag;
-        _latestAsset = asset;
-        _latestPlugin = plugin;
-        _latestUrl = url;
-    }
+    _latestVersion = AppPlugins::pluginVersion(tag);
+    _latestTag = tag;
+    _latestAsset = asset;
+    _latestPlugin = plugin;
+    _latestDigest = digest;
 
     updateStatus();
     apxConsole() << title().append(':') << status();
@@ -298,13 +326,13 @@ void AppPluginsGithubRepo::install()
     }
     setProgress(0);
     apxMsg() << title().append(':') << tr("Downloading") << _latestAsset << _latestTag;
-    _gh.requestDownload(QUrl(_latestUrl));
+    _gh.requestDownload(_latestDigest);
 }
 
-void AppPluginsGithubRepo::downloadFinished(QString assetName, QFile *data)
+void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
 {
-    if (!assetName.isEmpty() && assetName != _latestAsset) {
-        fail(tr("Unknown response").append(": ") + assetName);
+    if (digest != _latestDigest) {
+        fail(tr("Unknown response").append(": ") + digest);
         return;
     }
     const QDir d = dir();
@@ -317,8 +345,10 @@ void AppPluginsGithubRepo::downloadFinished(QString assetName, QFile *data)
         info["url"] = url();
         info["owner"] = _owner;
         info["repo"] = _repo;
+        info["package"] = package();
         info["tag"] = _latestTag;
         info["asset"] = _latestAsset;
+        info["digest"] = _latestDigest;
         info["library"] = libName;
         info["platform"] = platformTags().first();
         info["plugins"] = QJsonArray{AppPlugins::pluginName(libName)};
@@ -433,6 +463,7 @@ bool AppPluginsGithubRepo::writeInfo(const QString &path, const QJsonObject &inf
 void AppPluginsGithubRepo::abort()
 {
     _installAfterCheck = false;
+    _candidates.clear();
     _gh.abort();
     setProgress(-1);
 }
