@@ -253,6 +253,21 @@ Joystick *Joysticks::addJoystick(const JoystickDeviceInfo &info, int device_inde
             }
         }
         if (i >= 0) {
+            // The config may have more controls than this device:
+            // settings of the controls which the device doesn't have are kept.
+            QJsonObject conf = config.value("config").toObject();
+            const QJsonObject saved = configs.at(i).value("config").toObject();
+            for (auto group : {j->f_axes, j->f_buttons, j->f_hats}) {
+                QJsonArray a = conf.value(group->name()).toArray();
+                const QJsonArray controls = saved.value(group->name()).toArray();
+                for (const QJsonValue &v : controls) {
+                    if (v.toObject().value("id").toInt() > group->size())
+                        a.append(v);
+                }
+                if (!a.isEmpty())
+                    conf.insert(group->name(), a);
+            }
+            config["config"] = conf;
             configs[i] = config;
             apxMsg() << tr("Joystick config updated") << title;
         } else {
