@@ -321,13 +321,18 @@ private:
         if (!started)
             return;
 
-        const auto list = devices.values();
-        for (auto dev : list) {
-            if (present.contains(dev->path))
+        // Paths are listed instead of devices: closing a device emits signals,
+        // and a handler may stop the backend, which destroys the other devices.
+        const auto paths = devices.keys();
+        for (const auto &path : paths) {
+            if (present.contains(path))
                 continue;
-            if (devices.value(dev->path) != dev)
+            Device *dev = devices.value(path);
+            if (!dev)
                 continue; // already closed from a signal handler
             closeDevice(dev, true);
+            if (!started)
+                return; // stopped from a signal handler
         }
 
         // a new node could be not processed by udev yet:
