@@ -28,10 +28,11 @@
 
 /*
  * Third party plugins installed from GitHub repositories.
- * A release of the repository provides the plugin library built for every platform
- * as an asset named <Name>-<os>-<arch>.zip (linux-x86_64, macos-universal, macos-arm64).
- * Releases are tagged with the application version plus the plugin build number ([v]11.2.32.1),
- * the archive of the latest release for the current application version is unpacked into
+ * The repository publishes the public package ghcr.io/<owner>/<repo> (GitHub Packages, the
+ * repository may be private). A package version provides the plugin library built for every
+ * platform as a file named <Name>-<os>-<arch>.zip (linux-x86_64, macos-universal, macos-arm64).
+ * Versions are tagged with the application version plus the plugin build number ([v]11.2.32.1),
+ * the archive of the latest version for the current application version is unpacked into
  * AppDirs::githubPlugins()/<repo>/, the release info is kept in <repo>/<repo>.json next to it.
  * The plugins are loaded by AppPlugins like the other user plugins and are switched on and off
  * in the plugins settings. Updates are checked on startup and on request, like the app updates.
@@ -42,7 +43,8 @@ class AppPluginsGithub : public Fact
 public:
     explicit AppPluginsGithub(Fact *parent);
 
-    // https://github.com/<owner>/<repo>[.git], github.com/<owner>/<repo>, <owner>/<repo>
+    // https://github.com/<owner>/<repo>[.git], github.com/<owner>/<repo>, <owner>/<repo>,
+    // ghcr.io/<owner>/<repo> and the package page URLs of GitHub
     static bool parseRepoUrl(const QString &url, QString &owner, QString &repo);
 
     Fact *f_install; // page

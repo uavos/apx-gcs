@@ -46,7 +46,8 @@ AppPluginsGithub::AppPluginsGithub(Fact *parent)
     f_url = new Fact(f_install,
                      "url",
                      tr("Repository"),
-                     tr("GitHub repository URL (https://github.com/<owner>/<repo>)"),
+                     tr("GitHub repository or its package (https://github.com/<owner>/<repo>, "
+                        "ghcr.io/<owner>/<repo>)"),
                      Text);
 
     f_download = new Fact(f_install,
@@ -103,13 +104,25 @@ AppPluginsGithub::AppPluginsGithub(Fact *parent)
 
 bool AppPluginsGithub::parseRepoUrl(const QString &url, QString &owner, QString &repo)
 {
-    static const QRegularExpression re_url(
-        R"(^(?:https?://)?(?:www\.)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:/.*)?$)");
-    static const QRegularExpression re_short(R"(^([\w.-]+)/([\w.-]+?)(?:\.git)?$)");
+    static const QList<QRegularExpression> re{
+        // the package: ghcr.io/<owner>/<repo>[:tag], and its pages on GitHub
+        QRegularExpression(R"(^(?:https?://)?ghcr\.io/([\w.-]+)/([\w.-]+?)(?::[\w.-]+)?/?$)"),
+        QRegularExpression(
+            R"(^(?:https?://)?(?:www\.)?github\.com/(?:users|orgs)/([\w.-]+)/packages/container/(?:package/)?([\w.-]+?)(?:/.*)?$)"),
+        QRegularExpression(
+            R"(^(?:https?://)?(?:www\.)?github\.com/([\w.-]+)/[\w.-]+/pkgs/container/([\w.-]+?)(?:/.*)?$)"),
+        // the repository
+        QRegularExpression(
+            R"(^(?:https?://)?(?:www\.)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:/.*)?$)"),
+        QRegularExpression(R"(^([\w.-]+)/([\w.-]+?)(?:\.git)?$)"),
+    };
     const QString s = url.trimmed();
-    auto m = re_url.match(s);
-    if (!m.hasMatch())
-        m = re_short.match(s);
+    QRegularExpressionMatch m;
+    for (const auto &r : re) {
+        m = r.match(s);
+        if (m.hasMatch())
+            break;
+    }
     if (!m.hasMatch())
         return false;
     owner = m.captured(1);
