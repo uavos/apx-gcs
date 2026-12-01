@@ -63,6 +63,7 @@ inline bool testBit(const unsigned long *a, int bit)
 }
 
 const char *const INPUT_DIR = "/dev/input";
+const char *const DEV_DIR = "/dev"; // parent of INPUT_DIR
 const char *const UDEV_DATA_DIR = "/run/udev/data"; // udev database
 const char *const UDEV_CONTROL = "/run/udev/control"; // exists while udev is running
 constexpr int SCAN_DELAY_MS = 300; // let udev process a new node
@@ -264,10 +265,7 @@ public:
     {
         if (started)
             return true;
-        if (!QDir(INPUT_DIR).exists())
-            return false;
         started = true;
-        watcher.addPath(INPUT_DIR);
         scanRetries = 0;
         scan();
         return true;
@@ -279,7 +277,9 @@ public:
             return;
         started = false;
         scanTimer.stop();
-        watcher.removePath(INPUT_DIR);
+        const QStringList dirs = watcher.directories();
+        if (!dirs.isEmpty())
+            watcher.removePaths(dirs);
         const auto list = devices.values();
         for (auto dev : list)
             closeDevice(dev, false);
@@ -294,11 +294,30 @@ private:
 
     QHash<QString, Device *> devices; // by device node path
 
+    // The directory of input devices is created by the system with the first
+    // device and may be removed with the last one. While it is absent,
+    // its parent is watched to find out when it appears.
+    void updateWatcher()
+    {
+        const QStringList dirs = watcher.directories();
+        if (QDir(INPUT_DIR).exists()) {
+            if (!dirs.contains(INPUT_DIR))
+                watcher.addPath(INPUT_DIR);
+            if (dirs.contains(DEV_DIR))
+                watcher.removePath(DEV_DIR);
+        } else if (!dirs.contains(DEV_DIR)) {
+            watcher.addPath(DEV_DIR);
+        }
+    }
+
     // Compare device nodes with the opened devices list
     void scan()
     {
         if (!started)
             return;
+
+        // the watcher is set before the nodes are listed, to not miss a new one
+        updateWatcher();
 
         QStringList names = QDir(INPUT_DIR).entryList(QStringList() << "event*",
                                                       QDir::AllEntries | QDir::System);
