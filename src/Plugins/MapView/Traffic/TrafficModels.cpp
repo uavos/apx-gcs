@@ -49,6 +49,7 @@ QHash<int, QByteArray> AircraftModel::roleNames() const
         {GsRole, "gsKt"},
         {TrackRole, "track"},
         {TrackValidRole, "trackValid"},
+        {HdgValidRole, "hdgValid"},
         {VsRole, "vsMs"},
         {DistRole, "distKm"},
         {BrgRole, "brg"},
@@ -132,6 +133,8 @@ QVariant AircraftModel::data(const QModelIndex &index, int role) const
         return a.track;
     case TrackValidRole:
         return a.trackValid;
+    case HdgValidRole:
+        return a.hdgValid;
     case VsRole:
         return a.vsMs;
     case DistRole:

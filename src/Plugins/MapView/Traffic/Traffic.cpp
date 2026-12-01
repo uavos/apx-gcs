@@ -783,12 +783,15 @@ void Traffic::onAdsbReply()
         if (geom.isDouble())
             a.altGeomM = geom.toDouble() * 0.3048;
         a.gsKt = j.value("gs").toDouble();
-        // track is often missing (on the ground, slow), heading is the next best for the icon
+        // the ground track is the direction of the motion (the prediction, the velocity
+        // vectors); it is often missing (on the ground, slow), then a heading is the next
+        // best for the icon only: the nose need not point where the aircraft moves
         for (const char *key : {"track", "true_heading", "mag_heading", "nav_heading"}) {
             auto t = j.value(QLatin1String(key));
             if (t.isDouble()) {
                 a.track = t.toDouble();
-                a.trackValid = true;
+                a.hdgValid = true;
+                a.trackValid = QLatin1String(key) == QLatin1String("track");
                 break;
             }
         }

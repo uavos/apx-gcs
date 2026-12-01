@@ -36,8 +36,9 @@ struct Aircraft
     double altBaroM{qQNaN()}; // pressure altitude (std 1013), m
     double altGeomM{qQNaN()}; // GNSS altitude (WGS84), m
     double gsKt{0};           // ground speed, kt
-    double track{0};          // deg
-    bool trackValid{false};   // the track (or a heading) was reported
+    double track{0};          // deg: the ground track, or a heading when there is no track
+    bool trackValid{false};   // the ground track was reported (the prediction, the vectors)
+    bool hdgValid{false};     // an angle (the track or a heading) was reported (the icons)
     double vsMs{0};           // vertical speed, m/s
     double distKm{0};         // from origin
     double brg{0};            // from origin, deg
@@ -73,6 +74,7 @@ public:
         GsRole,      // kt
         TrackRole,
         TrackValidRole,
+        HdgValidRole,
         VsRole, // m/s
         DistRole,
         BrgRole,

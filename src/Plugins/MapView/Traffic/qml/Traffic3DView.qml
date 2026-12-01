@@ -126,6 +126,7 @@ Item {
             readonly property real gsKt: model.gsKt
             readonly property real track: model.track
             readonly property bool trackValid: model.trackValid
+            readonly property bool hdgValid: model.hdgValid
             readonly property real vsMs: model.vsMs
             readonly property real distKm: model.distKm
             readonly property real brg: model.brg
@@ -452,9 +453,9 @@ Item {
                 addVolume(prims, cam, volumes[a.hex], s, col, false,
                           isFinite(a.tauS) && sliceT >= a.tauS ? colRed : col)
 
-            // the symbol: the screen angle of the track in this projection
+            // the symbol: the screen angle of the track (or the heading) in this projection
             var ang = 0
-            if (a.trackValid) {
+            if (a.hdgValid) {
                 var tr2 = a.track*Math.PI/180
                 var pd = project(cam, s.x + 500*Math.sin(tr2), s.y, s.z + 500*Math.cos(tr2))
                 if (pd)
