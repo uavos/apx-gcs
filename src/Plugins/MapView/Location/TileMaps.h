@@ -1,0 +1,75 @@
+/*
+ * APX Autopilot project <http://docs.uavos.com>
+ *
+ * Copyright (c) 2003-2020, Aliaksei Stratsilatau <sa@uavos.com>
+ * All rights reserved
+ *
+ * This file is part of APX Ground Control.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+#pragma once
+
+#include <QtCore>
+
+// What of a map's tiles may stay on disk, by its provider's terms:
+// nothing, the tiles looked at, or those and an area downloaded whole
+enum class TileKeep {
+    None,
+    Cache,
+    Regions,
+};
+
+struct TileMap
+{
+    enum Kind {
+        Esri,     // source is a service of Esri's public tile server
+        Google,   // source is a map type of the Google Map Tiles API
+        Template, // source is a tiles address with {z}, {x} and {y} in it
+    };
+
+    QString provider; // name in the map settings
+    QString type;     // name in the map settings
+    QString title;
+    Kind kind;
+    QString source;
+    QStringList over;    // Esri: services drawn over the base, Google: layer types
+    QString attribution; // credit shown on the map, rich text
+    int maxZoom;
+    TileKeep keep;
+    QString key; // name of the key the provider asks, empty when it asks none
+    bool night;
+
+    QString id() const { return provider + '-' + type; }
+    int layers() const { return kind == Esri ? 1 + over.size() : 1; }
+    bool keeps() const { return keep != TileKeep::None; }
+};
+
+namespace TileMaps {
+
+// every map there is, a tile's map is its index here
+const QList<TileMap> &all();
+
+QStringList providers();
+QStringList types(const QString &provider);
+
+// index of the map, -1 when there is none
+int find(const QString &provider, const QString &type);
+
+// provider with an address of the user's own
+constexpr const char *custom = "custom";
+
+TileKeep keep(const QString &name);
+
+} // namespace TileMaps
