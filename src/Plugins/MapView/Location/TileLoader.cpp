@@ -21,18 +21,28 @@
  */
 #include "TileLoader.h"
 #include <App/AppLog.h>
-#include <App/AppSettings.h>
-#include <Database/Database.h>
 #include <Fact/Fact.h>
 #include <QImage>
+#include <QPainter>
 #include <QtConcurrent>
 #include <QtMath>
 
-#define TILE_DOWNLOAD_MAX 20000    // max tiles per area download request
-#define TILE_DOWNLOAD_PARALLEL 4   // concurrent downloads
+#define TILE_DOWNLOAD_MAX 20000     // max tiles per area download request
+#define TILE_DOWNLOAD_PARALLEL 4    // concurrent downloads
 #define TILE_DOWNLOAD_TIMEOUT 15000 // [ms] transfer timeout for a tile request
 
-#define Random(low, high) ((int) (low + qrand() % (high - low)))
+#define TILE_SIZE 256
+#define TILE_ZOOM_MIN 2
+#define TILE_UP_MAX 5                // zoom levels above a tile its layer may be drawn of
+#define TILE_LAYERS_MAX 4            // layers of a map
+#define TILE_FETCHED_MAX (32 * 1024) // [KB] layer tiles held in memory
+
+#define SESSION_MARGIN 60000 // [ms] a session is asked anew this long before it ends
+#define REFUSED_PAUSE 10000  // [ms] a server that refused is not asked again for this long
+
+static const QString ESRI_SERVER = QStringLiteral(
+    "https://server.arcgisonline.com/ArcGIS/rest/services");
+static const QString GOOGLE_API = QStringLiteral("https://tile.googleapis.com");
 
 TileLoader *TileLoader::_instance = nullptr;
 TileLoader::TileLoader(Fact *parent)
@@ -42,8 +52,12 @@ TileLoader::TileLoader(Fact *parent)
            tr("Map tiles loader service"),
            Group,
            "earth")
+    , _maps(TileMaps::all())
+    , _fetched(TILE_FETCHED_MAX)
 {
     _instance = this;
+
+    Q_ASSERT(_maps.size() * TILE_LAYERS_MAX <= 256);
 
     f_offline = new Fact(this,
                          "offline",
@@ -95,32 +109,26 @@ TileLoader::TileLoader(Fact *parent)
 
     // no downloads in offline mode
     connect(f_offline, &Fact::valueChanged, this, &TileLoader::updateAreaInfo);
-    f_download->setEnabled(!f_offline->value().toBool());
+    f_download->setEnabled(false);
+
+    // tiles not drawn while offline are asked when online again
+    connect(f_offline, &Fact::valueChanged, this, [this]() {
+        if (!f_offline->value().toBool())
+            emit tilesChanged();
+    });
 
     net = new QNetworkAccessManager(this);
 
-    userAgent = QString("Mozilla/5.0 (Windows NT 6.1; WOW64; rv:%1.0) Gecko/%2%3%4 Firefox/%5.0.%6")
-                    .arg(QString::number(QRandomGenerator::global()->bounded(3, 14)),
-                         QString::number(
-                             QRandomGenerator::global()->bounded(QDate().currentDate().year() - 4,
-                                                                 QDate().currentDate().year())),
-                         QString::number(QRandomGenerator::global()->bounded(11, 12)),
-                         QString::number(QRandomGenerator::global()->bounded(10, 30)),
-                         QString::number(QRandomGenerator::global()->bounded(3, 14)),
-                         QString::number(QRandomGenerator::global()->bounded(1, 10)))
-                    .toUtf8();
-    /*QStringList langs = QLocale::system().uiLanguages();
-  if (langs.length()>0){
-    language=langs[0];
-    qDebug()<<language;
-  }*/
-    language = "en-US";
+    // providers ask an application to say who it is
+    userAgent = QString("APX-GCS/%1").arg(QCoreApplication::applicationVersion()).toUtf8();
 
     connect(this, &TileLoader::requestCountChanged, this, &TileLoader::updateStatus);
 }
 TileLoader::~TileLoader()
 {
     _instance = nullptr;
+    _areaQueue.clear();
+    _areaActive.clear();
     abort();
     _areaInfoWatcher.waitForFinished();
     _cacheInfoWatcher.waitForFinished();
@@ -148,349 +156,702 @@ void TileLoader::updateStatus()
     setProgress(cnt > 0 ? 0 : -1);
 }
 
-void TileLoader::loadTile(quint64 uid)
+// map settings
+
+void TileLoader::setMap(QString provider, QString type)
 {
-    //qDebug()<<"Load: "<<uid;
-    if (downloads.contains(uid))
+    provider = provider.trimmed().toLower();
+    type = type.trimmed().toLower();
+
+    // names of before, "default" and "hybrid map", are resolved to what there is
+    const auto providers = TileMaps::providers();
+    if (!providers.contains(provider))
+        provider = providers.first();
+
+    int m = TileMaps::find(provider, type);
+    if (m < 0) {
+        for (int i = 0; i < _maps.size(); ++i) {
+            const auto &tmap = _maps.at(i);
+            if (tmap.provider != provider)
+                continue;
+            if (m < 0)
+                m = i; // the first of the provider
+            if (!type.contains(tmap.type))
+                continue;
+            m = i;
+            break;
+        }
+    }
+    if (m < 0 || m == _map)
         return;
 
-    QByteArray data;
-    if (readTile(uid, &data)) {
-        emit tileLoaded(uid, data);
-        return;
-    }
-    // file not exists - download
-    emit download(uid);
+    _map = m;
+    emit mapChanged();
+    updateAreaInfo();
 }
+
+void TileLoader::setKey(QString name, QString key)
+{
+    name = name.trimmed();
+    key = key.trimmed();
+    if (name.isEmpty() || _keys.value(name) == key)
+        return;
+
+    if (key.isEmpty())
+        _keys.remove(name);
+    else
+        _keys.insert(name, key);
+
+    // sessions are of the key before, tiles refused with it are asked anew
+    for (int i = 0; i < _maps.size(); ++i) {
+        if (_maps.at(i).key != name)
+            continue;
+        _sessions.remove(i);
+        _down.remove(i);
+    }
+    reset();
+    emit mapChanged();
+    updateAreaInfo();
+}
+
+void TileLoader::setCustomMap(QString address, QString attribution, QString keep)
+{
+    const int m = TileMaps::find(TileMaps::custom, "map");
+    if (m < 0)
+        return;
+
+    address = address.trimmed();
+    attribution = attribution.trimmed();
+    const auto k = TileMaps::keep(keep.trimmed().toLower());
+
+    auto &tmap = _maps[m];
+    const bool moved = tmap.source != address;
+    if (!moved && tmap.attribution == attribution && tmap.keep == k)
+        return;
+
+    tmap.source = address;
+    tmap.attribution = attribution;
+    tmap.keep = k;
+
+    if (moved) {
+        // tiles of the address before are not this one's
+        _down.remove(m);
+        reset();
+    }
+    emit mapChanged();
+    updateAreaInfo();
+}
+
+QString TileLoader::mapNotice() const
+{
+    const QString reason = locked(map());
+    if (!reason.isEmpty())
+        return reason;
+    const QString down = _down.value(_map);
+    return down.isEmpty() ? down : tr("Map tiles not loaded").append(": ") + down;
+}
+
+QString TileLoader::locked(const TileMap &map) const
+{
+    if (!map.key.isEmpty() && _keys.value(map.key).isEmpty())
+        return tr("API key is not set").append(": ") + map.key;
+
+    if (map.kind == TileMap::Template) {
+        const auto &s = map.source;
+        const bool http = s.startsWith("http://", Qt::CaseInsensitive)
+                          || s.startsWith("https://", Qt::CaseInsensitive);
+        if (!http || !s.contains("{z}") || !s.contains("{x}") || !s.contains("{y}"))
+            return tr("Tiles address is not set");
+    }
+    return {};
+}
+
+QString TileLoader::mapPath(int map) const
+{
+    const auto &tmap = _maps.at(map);
+    QString name = tmap.id();
+    if (tmap.provider == TileMaps::custom) {
+        // tiles of another address are another map's
+        const auto hash = QCryptographicHash::hash(tmap.source.toUtf8(), QCryptographicHash::Md5);
+        name += '-' + QString::fromLatin1(hash.toHex().left(8));
+    }
+    return cachePath() + '/' + name;
+}
+
+void TileLoader::sourceDown(int map, const QString &reason, bool refused)
+{
+    if (_down.value(map) == reason)
+        return;
+    const bool reported = _down.contains(map);
+    _down.insert(map, reason);
+    if (refused) {
+        // a key refused is the operator's to put right
+        apxMsgW() << tr("Map tiles").append(':') << _maps.at(map).id() << reason;
+    } else if (!reported) {
+        apxConsoleW() << tr("Map tiles not loaded").append(':') << _maps.at(map).id() << reason;
+    }
+    if (map == _map)
+        emit mapChanged();
+}
+
+void TileLoader::sourceUp(int map)
+{
+    if (!_down.remove(map))
+        return;
+    if (map == _map)
+        emit mapChanged();
+}
+
+// tiles on disk: of the maps whose provider allows to keep them
+
 bool TileLoader::readTile(quint64 uid, QByteArray *data)
 {
-    auto path = basePath(uid);
-    QMap<int, QString> versions;
-    for (auto i : QDir(path).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
-        versions[i.toInt()] = i;
-    if (versions.isEmpty())
+    const auto path = tilePath(mapPath(type(uid)), uid);
+    if (!QFile::exists(path))
         return false;
-
-    auto level = QString::number(TileLoader::level(uid));
-    auto fileName = TileLoader::basename(uid) + ".jpg";
-    for (auto version : versions) {
-        auto filePath = QStringList({path, version, level, fileName}).join('/');
-        if (!QFile::exists(filePath))
-            continue;
-        if (!data)
-            return true;
-
-        QFile file(filePath);
-        if (!file.open(QIODevice::ReadOnly))
-            continue;
-        *data = file.readAll();
-        file.close();
+    if (!data)
         return true;
-    }
-    return false;
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    *data = file.readAll();
+    file.close();
+    return !data->isEmpty();
 }
-void TileLoader::saveTile(quint64 uid, uint version, const QByteArray &data)
+
+void TileLoader::saveTile(quint64 uid, const QByteArray &data)
 {
-    // create filename
-    QStringList pathList;
-    pathList << basePath(uid);
-    pathList << QString::number(version);
-    pathList << QString::number(level(uid));
-    auto dir = QDir(pathList.join('/'));
+    const QFileInfo info(tilePath(mapPath(type(uid)), uid));
+    auto dir = info.dir();
     if (!dir.exists())
         dir.mkpath(".");
 
-    auto fileName = dir.absoluteFilePath(basename(uid) + ".jpg");
-    QFile file(fileName);
+    QFile file(info.filePath());
     if (file.open(QIODevice::WriteOnly)) {
         file.write(data);
         file.close();
     }
+}
 
-    // qDebug() << "Save tile" << fileName;
+// tiles for the map view
+
+void TileLoader::loadTile(quint64 uid)
+{
+    if (_jobs.contains(uid))
+        return;
+
+    const int m = type(uid);
+    if (m < _maps.size() && _maps.at(m).keeps()) {
+        QByteArray data;
+        if (readTile(uid, &data)) {
+            emit tileLoaded(uid, data);
+            return;
+        }
+    }
+    request(uid);
 }
 
 void TileLoader::loadCancel(quint64 uid)
 {
     Q_UNUSED(uid)
-    //qDebug()<<"Cancel: "<<uid;
-}
-
-bool TileLoader::checkImage(const QByteArray &data)
-{
-    QImage image;
-    image.loadFromData(data);
-    if (image.isNull() || image.size() != QSize(256, 256)) {
-        return false;
-    }
-    return true;
 }
 
 void TileLoader::abort()
 {
-    for (auto reply : reqMap.keys()) {
+    auto replies = _replies.keys();
+    replies.append(_sessionReplies.keys());
+    _replies.clear();
+    _sessionReplies.clear();
+    for (auto reply : replies) {
+        reply->disconnect(this);
         reply->abort();
-        emit tileError(reqMap.value(reply), reply->errorString());
+        reply->deleteLater();
     }
-    reqMap.clear();
-    downloads.clear();
+    for (auto &session : _sessions) {
+        session.asking = false;
+        session.waiting.clear();
+    }
+    _flights.clear();
+
+    const auto tiles = _jobs.keys();
+    _jobs.clear();
+    if (tiles.isEmpty())
+        return;
+    emit requestCountChanged();
+    const auto reason = tr("Aborted");
+    for (auto uid : tiles)
+        failed(uid, reason);
 }
 
-void TileLoader::download(quint64 uid)
+void TileLoader::reset()
 {
-    //qDebug()<<"download"<<uid;
-    if (downloads.contains(uid))
+    abort();
+    _fetched.clear();
+    emit tilesChanged();
+}
+
+quint64 TileLoader::layerKey(quint64 uid, int layer, int up)
+{
+    return TileLoader::uid(type(uid) * TILE_LAYERS_MAX + layer,
+                           level(uid) - up,
+                           x(uid) >> up,
+                           y(uid) >> up);
+}
+int TileLoader::layerMap(quint64 key)
+{
+    return type(key) / TILE_LAYERS_MAX;
+}
+int TileLoader::layerIndex(quint64 key)
+{
+    return type(key) % TILE_LAYERS_MAX;
+}
+
+void TileLoader::request(quint64 uid)
+{
+    if (_jobs.contains(uid))
         return;
 
-    if (f_offline->value().toBool())
+    const int m = type(uid);
+    if (m >= _maps.size()) {
+        failed(uid, tr("Unknown map"));
         return;
+    }
+    const auto &tmap = _maps.at(m);
 
-    //download
-    QNetworkRequest request;
-    MapID type = (MapID) TileLoader::type(uid);
-    int x = TileLoader::x(uid);
-    int y = TileLoader::y(uid);
-    int zoom = TileLoader::level(uid);
-    bool bVersionRequest = false;
-    //qDebug()<<spec<<type;
-    switch (type) {
-    default:
+    const auto reason = f_offline->value().toBool() ? tr("Offline mode") : locked(tmap);
+    if (!reason.isEmpty()) {
+        failed(uid, reason);
+        return;
+    }
+
+    // past the zoom a map has, the deepest there is, enlarged
+    const int up = qMax(0, level(uid) - tmap.maxZoom);
+    const int layers = tmap.layers();
+    if (up > TILE_UP_MAX || layers > TILE_LAYERS_MAX) {
+        failed(uid, tr("No map at this zoom"));
+        return;
+    }
+
+    Job job;
+    for (int i = 0; i < layers; ++i) {
+        Layer layer;
+        layer.up = up;
+        job.layers.append(layer);
+    }
+    _jobs.insert(uid, job);
+    emit requestCountChanged();
+
+    for (int i = 0; i < layers; ++i)
+        ask(uid, i);
+}
+
+void TileLoader::ask(quint64 uid, int layer)
+{
+    const auto job = _jobs.constFind(uid);
+    if (job == _jobs.constEnd())
+        return; // failed by another layer
+
+    const auto key = layerKey(uid, layer, job->layers.at(layer).up);
+
+    if (const auto held = _fetched.object(key)) {
+        const QByteArray data = *held;
+        landed(uid, layer, data);
+        return;
+    }
+
+    // one fetch a layer tile, however many tiles wait for it
+    const bool flying = _flights.contains(key);
+    auto &waiting = _flights[key];
+    if (!waiting.contains(uid))
+        waiting.append(uid);
+    if (!flying)
+        fetch(key);
+}
+
+void TileLoader::fetch(quint64 key)
+{
+    const int m = layerMap(key);
+    const int layer = layerIndex(key);
+    const auto &tmap = _maps.at(m);
+    const int z = level(key);
+    const quint32 tx = x(key);
+    const quint32 ty = y(key);
+
+    QString address;
+    switch (tmap.kind) {
+    case TileMap::Esri:
+        // row before column
+        address = QString("%1/%2/MapServer/tile/%3/%4/%5")
+                      .arg(ESRI_SERVER, layer == 0 ? tmap.source : tmap.over.at(layer - 1))
+                      .arg(z)
+                      .arg(ty)
+                      .arg(tx);
         break;
-    case GoogleSatellite: {
-        // http://mt1.google.com/vt/lyrs=s
-        if (!checkGoogleVersion(&request)) {
-            // tile is downloaded when version is known
-            if (!pendingDownloads.contains(uid))
-                pendingDownloads.append(uid);
-            if (request.url().isEmpty())
-                return; // version request is already in progress
-            bVersionRequest = true;
-        } else {
-            QString server = "khm";
-            QString req = "kh";
-            QString sec1 = ""; // after &x=...
-            QString sec2 = ""; // after &zoom=...
-            getSecGoogleWords(x, y, sec1, sec2);
-            request.setUrl(
-                QUrl(QString("http://%1%2.google.com/%3/v=%4&hl=%5&x=%6%7&y=%8&z=%9&s=%10")
-                         .arg(server)
-                         .arg(getServerNum(x, y, 4))
-                         .arg(req, versionGoogleMaps, language)
-                         .arg(x)
-                         .arg(sec1)
-                         .arg(y)
-                         .arg(zoom)
-                         .arg(sec2)));
-            request.setRawHeader("Referrer", "https://www.google.com/maps/preview");
+
+    case TileMap::Template:
+        address = tmap.source;
+        address.replace("{s}", QString(QChar::fromLatin1("abc"[(tx + ty) % 3])));
+        address.replace("{z}", QString::number(z));
+        address.replace("{x}", QString::number(tx));
+        address.replace("{y}", QString::number(ty));
+        break;
+
+    case TileMap::Google: {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        auto &session = _sessions[m];
+        if (now < session.refusedUntil) {
+            const QString reason = session.refused;
+            failFlight(key, reason);
+            return;
         }
-    } break;
-    case GoogleHybrid: {
-        // version is not needed for the request
-        request.setUrl(QUrl(QString("https://khm.google.com/vt/lbw/lyrs=y&x=%1&y=%2&z=%3")
-                                .arg(x)
-                                .arg(y)
-                                .arg(zoom)));
-        request.setRawHeader("Referrer", "http://maps.google.com/");
+        if (session.token.isEmpty() || session.ends - SESSION_MARGIN <= now) {
+            // asked once, however many tiles wait for it
+            session.waiting.append(key);
+            if (!session.asking)
+                sessionBegin(m);
+            return;
+        }
+        address = GOOGLE_API + "/v1/2dtiles/" + QString::number(z) + '/' + QString::number(tx) + '/'
+                  + QString::number(ty) + "?session=" + session.token
+                  + "&key=" + QString::fromLatin1(QUrl::toPercentEncoding(_keys.value(tmap.key)));
     } break;
     }
-    //begin download
-    QNetworkReply *reply = downloadRequest(&request);
-    //qDebug()<<request.url();
-    connect(reply,
-            static_cast<void (QNetworkReply::*)(QNetworkReply::NetworkError)>(
-                &QNetworkReply::errorOccurred),
-            this,
-            &TileLoader::networkReplyError);
-    if (bVersionRequest) {
-        connect(reply, &QNetworkReply::finished, this, &TileLoader::versionReplyFinished);
-    } else {
-        connect(reply, &QNetworkReply::finished, this, &TileLoader::networkReplyFinished);
-        reqMap.insert(reply, uid);
-        downloads.append(uid);
-        emit requestCountChanged();
-    }
+
+    QNetworkRequest request{QUrl(address)};
+    prepare(&request);
+    auto reply = net->get(request);
+    _replies.insert(reply, key);
+    connect(reply, &QNetworkReply::finished, this, &TileLoader::fetched);
 }
 
-QNetworkReply *TileLoader::downloadRequest(QNetworkRequest *request)
+void TileLoader::prepare(QNetworkRequest *request)
 {
-#if !defined(__mobile__)
-    QNetworkProxy proxy = net->proxy();
-    QNetworkProxy tProxy;
-    tProxy.setType(QNetworkProxy::DefaultProxy);
-    net->setProxy(tProxy);
-#endif
-
-    QSslConfiguration ssl = request->sslConfiguration();
-    ssl.setPeerVerifyMode(QSslSocket::VerifyNone);
-    request->setSslConfiguration(ssl);
-
     request->setRawHeader("Accept", "*/*");
     request->setRawHeader("User-Agent", userAgent);
 
     // don't let stalled requests hang forever, spread requests over connections
     request->setTransferTimeout(TILE_DOWNLOAD_TIMEOUT);
     request->setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
-
-    QNetworkReply *reply = net->get(*request);
-
-#if !defined(__mobile__)
-    net->setProxy(proxy);
-#endif
-    return reply;
 }
 
-bool TileLoader::checkGoogleVersion(QNetworkRequest *request)
+QString TileLoader::refusal(QNetworkReply *reply, const QByteArray &body)
 {
-    if (versionGoogleMaps == "?")
-        return false; // request in progress
-    if (!versionGoogleMaps.isEmpty())
-        return true;
-    versionGoogleMaps = "?";
-    request->setUrl(QUrl("http://maps.google.com/maps/api/js?v=3.2&sensor=false"));
-    request->setRawHeader("Referrer", "https://www.google.com/maps/preview");
-    return false;
-}
-
-void TileLoader::getSecGoogleWords(int x, int y, QString &sec1, QString &sec2)
-{
-    sec1 = ""; // after &x=...
-    sec2 = ""; // after &zoom=...
-    int seclen = ((x * 3) + y) % 8;
-    sec2 = QLatin1String("Galileo").left(seclen);
-    if (y >= 10000 && y < 100000) {
-        sec1 = "&s=";
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status > 0) {
+        // Google says why in its answer
+        auto said = QJsonDocument::fromJson(body).object().value("error").toObject().value("message").toString();
+        if (said.isEmpty())
+            said = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
+        return QString("%1 %2").arg(status).arg(said).trimmed();
     }
+    const auto name = QMetaEnum::fromType<QNetworkReply::NetworkError>().valueToKey(reply->error());
+    return name ? QString(name) : tr("Network error");
 }
 
-int TileLoader::getServerNum(int x, int y, int max)
+void TileLoader::fetched()
 {
-    return (x + 2 * y) % max;
-}
-
-void TileLoader::networkReplyFinished()
-{
-    QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
-    if (!reply)
-        return;
-    quint64 uid = reqMap.value(reply);
-    reqMap.remove(reply);
-    downloads.removeOne(uid);
-    emit requestCountChanged();
-
-    if (reply->error() != QNetworkReply::NoError) {
-        areaError(uid);
-        return;
-    }
-    QByteArray data = reply->readAll();
-    emit tileLoaded(uid, data);
-
-    if (!checkImage(data)) {
-        apxConsoleW() << "Error downloading map (not an image)";
-        areaError(uid);
-        return;
-    }
-
-    saveTile(uid, versionGoogleMaps.toUInt(), data);
-    areaFinished(uid);
-}
-
-void TileLoader::networkReplyError(QNetworkReply::NetworkError error)
-{
-    Q_UNUSED(error)
-    QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
-    if (!reply)
-        return;
-    apxConsoleW() << "Network error:" << reply->errorString();
-    if (!reqMap.contains(reply))
-        return; // version request, handled by versionReplyFinished
-    quint64 uid = reqMap.value(reply);
-    reqMap.remove(reply);
-    downloads.removeOne(uid);
-    emit requestCountChanged();
-
-    emit tileError(uid, reply->errorString());
-    areaError(uid);
-}
-
-void TileLoader::versionReplyFinished()
-{
-    QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
+    auto reply = qobject_cast<QNetworkReply *>(sender());
     if (!reply)
         return;
     reply->deleteLater();
-    //emit requestCountChanged();
-    //decRequestCount();
-    if (reply->error() != QNetworkReply::NoError) {
-        if (reply->error() != QNetworkReply::HostNotFoundError) {
-            apxMsgW() << "Error collecting Google maps version info";
+
+    const auto it = _replies.constFind(reply);
+    if (it == _replies.constEnd())
+        return;
+    const quint64 key = it.value();
+    _replies.erase(it);
+
+    const int m = layerMap(key);
+    const int layer = layerIndex(key);
+    const auto &tmap = _maps.at(m);
+
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    QByteArray data = reply->readAll();
+
+    // none there: past its coverage, or a zoom it has not
+    bool none = status == 404 || status == 204;
+
+    if (!none && reply->error() != QNetworkReply::NoError) {
+        const auto reason = refusal(reply, data);
+        const bool refused = tmap.kind == TileMap::Google
+                             && (status == 400 || status == 401 || status == 403 || status == 429);
+        if (refused) {
+            // refused by the key or its quota: not asked for every tile waiting
+            auto &session = _sessions[m];
+            if (status != 429)
+                session.token.clear();
+            session.refused = reason;
+            session.refusedUntil = QDateTime::currentMSecsSinceEpoch() + REFUSED_PAUSE;
         }
-        // tiles can't be downloaded now, don't keep requests pending
-        versionGoogleMaps.clear(); // retry version request later
-        const auto pending = pendingDownloads;
-        pendingDownloads.clear();
-        for (auto uid : pending) {
-            emit tileError(uid, reply->errorString());
-            areaError(uid);
-        }
+        sourceDown(m, reason, refused);
+        failFlight(key, reason);
         return;
     }
-    QString html = QString(reply->readAll());
 
-#if defined(DEBUG_GOOGLE_MAPS)
-    QString filename = QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
-    filename += "/google.output";
-    QFile file(filename);
-    if (file.open(QIODevice::ReadWrite)) {
-        QTextStream stream(&file);
-        stream << html << endl;
-    }
-#endif
+    if (!none && tmap.kind == TileMap::Esri && esriBlank(data))
+        none = true;
 
-    bool ok = false;
-    static QRegularExpression re("\"*https?://mt\\D?\\d..*/vt\\?lyrs=m@(\\d*)",
-                                 QRegularExpression::CaseInsensitiveOption);
-    {
-        auto match = re.match(html);
-        if (match.hasMatch()) {
-            // QStringList gc = match.capturedTexts();
-            //versions[GoogleMap] = QString("m@%1").arg(gc[1]);
-        }
-    }
-    {
-        static QRegularExpression re("\"*https?://khm\\D?\\d.googleapis.com/kh\\?v=(\\d*)",
-                                     QRegularExpression::CaseInsensitiveOption);
-        auto match = re.match(html);
-        if (match.hasMatch()) {
-            QStringList gc = match.capturedTexts();
-            versionGoogleMaps = gc[1];
-            ok = true;
-        }
-    }
-    {
-        static QRegularExpression re("\"*https?://mt\\D?\\d..*/vt\\?lyrs=t@(\\d*),r@(\\d*)",
-                                     QRegularExpression::CaseInsensitiveOption);
-        auto match = re.match(html);
-        if (match.hasMatch()) {
-            // QStringList gc = match.capturedTexts();
-            //_versionGoogleTerrain = QString("t@%1,r@%2").arg(gc[1]).arg(gc[2]);
-        }
+    if (none) {
+        data.clear();
+    } else if (!isImage(data)) {
+        const auto reason = tr("Not an image");
+        sourceDown(m, reason);
+        failFlight(key, reason);
+        return;
     }
 
-    if (!ok) {
-        // page format changed - use the latest version known from cache
-        uint v = 0;
-        for (auto i : QDir(basePath(uid(GoogleSatellite, 0, 0, 0))).entryList(QDir::Dirs))
-            v = qMax(v, i.toUInt());
-        versionGoogleMaps = QString::number(v > 0 ? v : 1015);
-        apxMsgW() << "Google maps version unknown, using" << versionGoogleMaps;
+    sourceUp(m);
+    _fetched.insert(key, new QByteArray(data), qMax(1, int(data.size() / 1024)));
+
+    const auto tiles = _flights.take(key);
+    for (auto uid : tiles)
+        landed(uid, layer, data);
+}
+
+void TileLoader::landed(quint64 uid, int layer, const QByteArray &data)
+{
+    const auto job = _jobs.find(uid);
+    if (job == _jobs.end())
+        return;
+
+    auto &l = job->layers[layer];
+    if (data.isEmpty()) {
+        // none here: the tile of the zoom above, to be drawn enlarged
+        if (l.up < TILE_UP_MAX && level(uid) - l.up > TILE_ZOOM_MIN) {
+            l.up++;
+            ask(uid, layer);
+            return;
+        }
+        l.state = Layer::None;
+    } else {
+        l.state = Layer::Ready;
+        l.data = data;
     }
-    if (versionGoogleMaps.isEmpty())
-        versionGoogleMaps = "748";
-    //qDebug()<<versionGoogleMaps;
-    for (auto uid : pendingDownloads) {
-        download(uid);
+
+    for (const auto &i : std::as_const(job->layers)) {
+        if (i.state == Layer::Pending)
+            return;
     }
-    pendingDownloads.clear();
+    finish(uid);
+}
+
+void TileLoader::finish(quint64 uid)
+{
+    const auto job = _jobs.take(uid);
+    emit requestCountChanged();
+
+    const auto &base = job.layers.first();
+    if (base.state != Layer::Ready) {
+        failed(uid, tr("No map here"));
+        return;
+    }
+
+    // the base alone, as its source gave it
+    bool plain = base.up == 0;
+    QList<Piece> pieces;
+    for (const auto &layer : job.layers) {
+        if (layer.state != Layer::Ready)
+            continue;
+        if (!pieces.isEmpty())
+            plain = false;
+        pieces.append({layer.data, layer.up});
+    }
+    if (plain) {
+        done(uid, base.data);
+        return;
+    }
+
+    // the names over the base, a layer of the zoom above enlarged
+    QtConcurrent::run(&TileLoader::compose, pieces, int(x(uid)), int(y(uid)))
+        .then(this, [this, uid](const QByteArray &data) {
+            if (data.isEmpty())
+                failed(uid, tr("Not an image"));
+            else
+                done(uid, data);
+        });
+}
+
+QByteArray TileLoader::compose(QList<Piece> pieces, int x, int y)
+{
+    QImage out(TILE_SIZE, TILE_SIZE, QImage::Format_RGB32);
+    out.fill(Qt::black);
+    {
+        QPainter painter(&out);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        bool base = true;
+        for (const auto &piece : std::as_const(pieces)) {
+            const auto image = QImage::fromData(piece.data);
+            if (image.isNull()) {
+                if (base)
+                    return {};
+                continue;
+            }
+            base = false;
+            // the part of the tile above that this tile is
+            const int n = 1 << piece.up;
+            const qreal w = qreal(image.width()) / n;
+            const qreal h = qreal(image.height()) / n;
+            const QRectF part((x & (n - 1)) * w, (y & (n - 1)) * h, w, h);
+            painter.drawImage(QRectF(0, 0, TILE_SIZE, TILE_SIZE), image, part);
+        }
+    }
+    QByteArray data;
+    QBuffer buffer(&data);
+    buffer.open(QIODevice::WriteOnly);
+    if (!out.save(&buffer, "JPG", 90))
+        return {};
+    return data;
+}
+
+void TileLoader::done(quint64 uid, const QByteArray &data)
+{
+    emit tileLoaded(uid, data);
+
+    const int m = type(uid);
+    if (m < _maps.size() && _maps.at(m).keeps())
+        saveTile(uid, data);
+
+    areaFinished(uid);
+}
+
+void TileLoader::fail(quint64 uid, const QString &reason)
+{
+    if (!_jobs.remove(uid))
+        return; // failed already
+    emit requestCountChanged();
+    failed(uid, reason);
+}
+
+void TileLoader::failed(quint64 uid, const QString &reason)
+{
+    emit tileError(uid, reason);
+    areaError(uid);
+}
+
+void TileLoader::failFlight(quint64 key, const QString &reason)
+{
+    const auto tiles = _flights.take(key);
+    for (auto uid : tiles)
+        fail(uid, reason);
+}
+
+bool TileLoader::isImage(const QByteArray &data)
+{
+    return data.startsWith("\x89PNG") || data.startsWith("\xFF\xD8\xFF") || data.startsWith("GIF8");
+}
+
+bool TileLoader::esriBlank(const QByteArray &data)
+{
+    // Esri's server answers a picture where it has no map at the zoom, never an error:
+    // a grey JPEG saying map data is not yet available, a clear PNG from a layer of names.
+    // The same bytes from every service and at every zoom, told by size and FNV-1a sum
+    // (as in GCX, measured again 2026-12-01).
+    struct Blank
+    {
+        qsizetype size;
+        quint32 sum;
+    };
+    static const Blank blanks[] = {
+        {2521, 0x92d9118f},
+        {875, 0x75634762},
+    };
+    for (const auto &blank : blanks) {
+        if (data.size() != blank.size)
+            continue;
+        quint32 hash = 0x811c9dc5;
+        for (const char c : data)
+            hash = (hash ^ static_cast<quint8>(c)) * 0x01000193;
+        if (hash == blank.sum)
+            return true;
+    }
+    return false;
+}
+
+// Google Map Tiles API session
+
+void TileLoader::sessionBegin(int map)
+{
+    const auto &tmap = _maps.at(map);
+
+    QJsonObject body;
+    body.insert("mapType", tmap.source);
+    body.insert("language", "en-US");
+    body.insert("region", "US");
+    if (!tmap.over.isEmpty())
+        body.insert("layerTypes", QJsonArray::fromStringList(tmap.over));
+
+    const QString address = GOOGLE_API + "/v1/createSession?key="
+                            + QString::fromLatin1(QUrl::toPercentEncoding(_keys.value(tmap.key)));
+    QNetworkRequest request{QUrl(address)};
+    prepare(&request);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+
+    auto reply = net->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    _sessions[map].asking = true;
+    _sessionReplies.insert(reply, map);
+    connect(reply, &QNetworkReply::finished, this, &TileLoader::sessionReply);
+}
+
+void TileLoader::sessionReply()
+{
+    auto reply = qobject_cast<QNetworkReply *>(sender());
+    if (!reply)
+        return;
+    reply->deleteLater();
+
+    const auto it = _sessionReplies.constFind(reply);
+    if (it == _sessionReplies.constEnd())
+        return;
+    const int m = it.value();
+    _sessionReplies.erase(it);
+
+    const auto body = reply->readAll();
+    const auto said = QJsonDocument::fromJson(body).object();
+    const auto token = said.value("session").toString();
+
+    if (reply->error() != QNetworkReply::NoError) {
+        sessionRefused(m, refusal(reply, body));
+        return;
+    }
+    if (token.isEmpty()) {
+        sessionRefused(m, tr("No session given"));
+        return;
+    }
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QList<quint64> waiting;
+    {
+        auto &session = _sessions[m];
+        session.asking = false;
+        session.token = token;
+        // seconds since epoch, said as a string
+        session.ends = said.value("expiry").toVariant().toLongLong() * 1000;
+        if (session.ends <= now)
+            session.ends = now + 3600 * 1000;
+        session.refused.clear();
+        session.refusedUntil = 0;
+        waiting.swap(session.waiting);
+    }
+    for (auto key : std::as_const(waiting))
+        fetch(key);
+}
+
+void TileLoader::sessionRefused(int map, const QString &reason)
+{
+    QList<quint64> waiting;
+    {
+        // one refused is not held: a key put right is taken by the next tile
+        auto &session = _sessions[map];
+        session.asking = false;
+        session.token.clear();
+        session.refused = reason;
+        session.refusedUntil = QDateTime::currentMSecsSinceEpoch() + REFUSED_PAUSE;
+        waiting.swap(session.waiting);
+    }
+    sourceDown(map, reason, true);
+    for (auto key : std::as_const(waiting))
+        failFlight(key, reason);
 }
 
 // area download
@@ -511,21 +872,13 @@ int TileLoader::tileY(double lat, int zoom)
     return std::clamp(y, 0, static_cast<int>(n) - 1);
 }
 
-void TileLoader::setVisibleArea(double latN,
-                                double lonW,
-                                double latS,
-                                double lonE,
-                                int zoom,
-                                QString mapType,
-                                QString provider)
+void TileLoader::setVisibleArea(double latN, double lonW, double latS, double lonE, int zoom)
 {
     _visLatN = latN;
     _visLonW = lonW;
     _visLatS = latS;
     _visLonE = lonE;
     _visZoom = zoom;
-    _visMapType = mapType;
-    _visProvider = provider;
     updateAreaInfo();
 }
 
@@ -536,10 +889,9 @@ TileLoader::TileArea TileLoader::currentArea() const
     area.lonW = _visLonW;
     area.latS = _visLatS;
     area.lonE = _visLonE;
-    area.zoomTo = std::clamp(f_zoom->value().toInt(), 2, 20);
+    area.zoomTo = std::clamp(f_zoom->value().toInt(), 2, qMin(20, map().maxZoom));
     area.zoomFrom = std::clamp(_visZoom, 2, area.zoomTo);
-    area.type = _visMapType.contains("satellite", Qt::CaseInsensitive) ? GoogleSatellite
-                                                                        : GoogleHybrid;
+    area.map = _map;
     return area;
 }
 
@@ -579,7 +931,7 @@ QList<quint64> TileLoader::areaTiles(const TileArea &area, int max)
         for (const auto &c : tileColumns(area.lonW, area.lonE, zoom)) {
             for (int x = c.first; x <= c.second; ++x) {
                 for (int y = y1; y <= y2; ++y) {
-                    list.append(uid(area.type, zoom, x, y));
+                    list.append(uid(area.map, zoom, x, y));
                     if (list.size() > max)
                         return list;
                 }
@@ -591,21 +943,10 @@ QList<quint64> TileLoader::areaTiles(const TileArea &area, int max)
 
 int TileLoader::areaMissingCount(TileArea area, QString path)
 {
-    // tiles of the area not found in the cache (any version)
-    const auto versions = QDir(path).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-
+    // tiles of the area not found in the cache
     int cnt = 0;
     for (auto uid : areaTiles(area, TILE_DOWNLOAD_MAX)) {
-        const auto level = QString::number(TileLoader::level(uid));
-        const auto fileName = basename(uid) + ".jpg";
-        bool exists = false;
-        for (const auto &version : versions) {
-            if (!QFile::exists(QStringList({path, version, level, fileName}).join('/')))
-                continue;
-            exists = true;
-            break;
-        }
-        if (!exists)
+        if (!QFile::exists(tilePath(path, uid)))
             cnt++;
     }
     return cnt;
@@ -619,19 +960,24 @@ void TileLoader::updateAreaInfo()
         return;
     }
 
+    if (!areaAllowed()) {
+        // by the provider's terms: only a map that says so is downloaded by the area
+        auto reason = locked(map());
+        if (reason.isEmpty())
+            reason = tr("Map provider does not allow tiles download");
+        f_download->setTitle(tr("Download"));
+        f_download->setDescr(reason + ": " + mapId());
+        f_download->setEnabled(false);
+        return;
+    }
+
     const auto area = currentArea();
     const auto cnt = areaTilesCount(area);
     const bool offline = f_offline->value().toBool();
 
     f_download->setDescr(tr("Download tiles of the visible area")
-                         + QString(" z%1-%2, %3").arg(area.zoomFrom).arg(area.zoomTo).arg(_visMapType));
+                         + QString(" z%1-%2, %3").arg(area.zoomFrom).arg(area.zoomTo).arg(mapId()));
 
-    if (!providerSupported()) {
-        f_download->setTitle(tr("Download"));
-        f_download->setDescr(tr("Map provider is not supported").append(": ") + _visProvider);
-        f_download->setEnabled(false);
-        return;
-    }
     if (cnt > TILE_DOWNLOAD_MAX) {
         f_download->setTitle(QString("%1 %2").arg(tr("Too many tiles")).arg(cnt));
         f_download->setEnabled(false);
@@ -647,8 +993,8 @@ void TileLoader::updateAreaInfo()
         return;
     }
     _areaInfoDirty = false;
-    const auto path = basePath(uid(area.type, 0, 0, 0));
-    _areaInfoWatcher.setFuture(QtConcurrent::run(&TileLoader::areaMissingCount, area, path));
+    _areaInfoWatcher.setFuture(
+        QtConcurrent::run(&TileLoader::areaMissingCount, area, mapPath(area.map)));
 }
 
 void TileLoader::areaInfoReady()
@@ -658,7 +1004,7 @@ void TileLoader::areaInfoReady()
         updateAreaInfo();
         return;
     }
-    if (_visZoom <= 0 || !providerSupported())
+    if (_visZoom <= 0 || !areaAllowed())
         return;
 
     const auto area = currentArea();
@@ -692,8 +1038,8 @@ void TileLoader::downloadArea()
         apxMsgW() << tr("Map area is not visible");
         return;
     }
-    if (!providerSupported()) {
-        apxMsgW() << tr("Map provider is not supported").append(": ") << _visProvider;
+    if (!areaAllowed()) {
+        apxMsgW() << tr("Map provider does not allow tiles download").append(": ") << mapId();
         return;
     }
 
@@ -717,6 +1063,18 @@ void TileLoader::downloadArea()
 
 void TileLoader::areaNext()
 {
+    if (!_areaQueue.isEmpty()) {
+        // tiles can't be asked any more: not tried one by one
+        const int m = type(_areaQueue.first());
+        const bool allowed = m < _maps.size() && _maps.at(m).keep == TileKeep::Regions
+                             && locked(_maps.at(m)).isEmpty();
+        if (!allowed || f_offline->value().toBool()) {
+            apxMsgW() << tr("Map tiles download stopped");
+            areaStop();
+            return;
+        }
+    }
+
     while (_areaActive.size() < TILE_DOWNLOAD_PARALLEL && !_areaQueue.isEmpty()) {
         auto uid = _areaQueue.takeFirst();
         if (readTile(uid, nullptr)) {
@@ -724,7 +1082,7 @@ void TileLoader::areaNext()
             continue;
         }
         _areaActive.insert(uid);
-        download(uid);
+        request(uid);
     }
     updateAreaStatus();
 }

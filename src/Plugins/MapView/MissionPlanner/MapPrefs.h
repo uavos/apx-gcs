@@ -32,4 +32,13 @@ public:
 
     Fact *f_provider;
     Fact *f_type;
+
+    // key of the user's own, for a provider that asks one
+    Fact *f_google;
+
+    // tile server of the user's own
+    Fact *f_custom;
+    Fact *f_custom_url;
+    Fact *f_custom_attribution;
+    Fact *f_custom_keep;
 };

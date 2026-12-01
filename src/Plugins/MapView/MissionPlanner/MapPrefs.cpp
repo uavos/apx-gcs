@@ -24,20 +24,64 @@
 MapPrefs::MapPrefs(Fact *parent)
     : Fact(parent, "prefs", tr("Preferences"), tr("Map view settings"), Action | IconOnly, "wrench")
 {
+    // providers and their map types are those of the tiles loader, set by the map view
     f_provider = new Fact(this,
                           "provider",
                           tr("Tiles provider"),
-                          tr("Name of map plugin"),
+                          tr("Source of the map tiles"),
                           Text | PersistentValue,
                           "earth-box");
-    f_provider->setDefaultValue("default");
-    f_provider->setEnumStrings(QStringList() << "default"
-                                             << "osm");
+    f_provider->setDefaultValue("esri");
+    f_provider->setEnumStrings(QStringList() << "esri"
+                                             << "google"
+                                             << "opentopomap"
+                                             << "custom");
 
     f_type = new Fact(this,
                       "maptype",
                       tr("Map type"),
-                      tr("Active map type"),
+                      tr("Map of the provider"),
                       Text | PersistentValue,
                       "terrain");
+    f_type->setDefaultValue("hybrid");
+
+    f_google = new Fact(this,
+                        "google",
+                        tr("Google API key"),
+                        tr("Google Maps Platform key with the Map Tiles API enabled"),
+                        Text | PersistentValue,
+                        "key");
+
+    f_custom = new Fact(this,
+                        "custom",
+                        tr("Custom provider"),
+                        tr("Tile server of your own"),
+                        Group,
+                        "server");
+
+    f_custom_url = new Fact(f_custom,
+                            "url",
+                            tr("Tiles address"),
+                            "https://server/{z}/{x}/{y}.png",
+                            Text | PersistentValue,
+                            "link");
+
+    f_custom_attribution = new Fact(f_custom,
+                                    "attribution",
+                                    tr("Attribution"),
+                                    tr("Credit shown on the map"),
+                                    Text | PersistentValue,
+                                    "copyright");
+
+    // by the terms of the server: nothing, tiles looked at, or those and a downloaded area
+    f_custom_keep = new Fact(f_custom,
+                             "keep",
+                             tr("Storage"),
+                             tr("Tiles the server terms allow to keep on disk"),
+                             Enum | PersistentValue,
+                             "database");
+    f_custom_keep->setEnumStrings(QStringList() << "none"
+                                                << "cache"
+                                                << "regions");
+    f_custom_keep->setDefaultValue("none");
 }

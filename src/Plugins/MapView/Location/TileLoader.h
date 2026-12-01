@@ -28,11 +28,23 @@
 #include <App/AppDirs.h>
 #include <Fact/Fact.h>
 
+#include "TileMaps.h"
+
 class TileLoader : public Fact
 {
     Q_OBJECT
 
     Q_PROPERTY(int requestCount READ requestCount NOTIFY requestCountChanged)
+
+    // the map drawn, as the map settings are resolved
+    Q_PROPERTY(QStringList mapProviders READ mapProviders CONSTANT)
+    Q_PROPERTY(QString mapProvider READ mapProvider NOTIFY mapChanged)
+    Q_PROPERTY(QStringList mapTypes READ mapTypes NOTIFY mapChanged)
+    Q_PROPERTY(QString mapType READ mapType NOTIFY mapChanged)
+    Q_PROPERTY(QString mapId READ mapId NOTIFY mapChanged)
+    Q_PROPERTY(QString mapAttribution READ mapAttribution NOTIFY mapChanged)
+    // why the map draws no tiles: a key not set, a server that refused
+    Q_PROPERTY(QString mapNotice READ mapNotice NOTIFY mapChanged)
 
 public:
     TileLoader(Fact *parent = nullptr);
@@ -49,22 +61,22 @@ public:
     Fact *f_download;
     Fact *f_stop;
 
-    // visible map area, reported by the map view
-    // map type is matched by description ("hybrid map", "satellite map")
-    // provider is the map plugin name, tiles are cached for "default" only
-    Q_INVOKABLE void setVisibleArea(double latN,
-                                    double lonW,
-                                    double latS,
-                                    double lonE,
-                                    int zoom,
-                                    QString mapType,
-                                    QString provider);
+    // map settings, set by the map view
+    // names not known are resolved to what there is: the first provider, its first type
+    Q_INVOKABLE void setMap(QString provider, QString type);
+    Q_INVOKABLE void setKey(QString name, QString key);
+    Q_INVOKABLE void setCustomMap(QString address, QString attribution, QString keep);
 
-    enum MapID {
-        GoogleHybrid,
-        GoogleSatellite,
-    };
-    Q_ENUM(MapID)
+    // visible map area, reported by the map view
+    Q_INVOKABLE void setVisibleArea(double latN, double lonW, double latS, double lonE, int zoom);
+
+    QStringList mapProviders() const { return TileMaps::providers(); }
+    QString mapProvider() const { return map().provider; }
+    QStringList mapTypes() const { return TileMaps::types(map().provider); }
+    QString mapType() const { return map().type; }
+    QString mapId() const { return map().id(); }
+    QString mapAttribution() const { return map().attribution; }
+    QString mapNotice() const;
 
     static inline quint64 uid(quint8 type, quint8 level, quint32 x, quint32 y)
     {
@@ -74,7 +86,6 @@ public:
     static inline quint8 level(quint64 uid) { return (uid >> 48) & (((quint64) 1 << 8) - 1); }
     static inline quint32 x(quint64 uid) { return (uid >> 24) & (((quint64) 1 << 24) - 1); }
     static inline quint32 y(quint64 uid) { return uid & (((quint64) 1 << 24) - 1); }
-    static inline quint64 dbHash(quint64 uid) { return uid & (((quint64) 1 << 56) - 1); }
 
     static auto basename(quint64 uid)
     {
@@ -84,12 +95,9 @@ public:
             .toUpper();
     }
     static auto cachePath() { return AppDirs::storage().absoluteFilePath("maps"); }
-    static auto basePath(quint64 uid)
+    static auto tilePath(const QString &mapPath, quint64 uid)
     {
-        return QStringList({cachePath(),
-                            "google",
-                            QString(QMetaEnum::fromType<MapID>().valueToKey(type(uid)))})
-            .join('/');
+        return QStringList({mapPath, QString::number(level(uid)), basename(uid)}).join('/');
     }
     static int tileX(double lon, int zoom);
     static int tileY(double lat, int zoom);
@@ -100,44 +108,116 @@ protected:
 private:
     static TileLoader *_instance;
 
-    //downloader
+    // maps: the table, with the custom map as the settings say it
+    QList<TileMap> _maps;
+    int _map{};
+    QHash<QString, QString> _keys;
+    const TileMap &map() const { return _maps.at(_map); }
+    // why no tile of the map can be asked: a key or an address not set
+    QString locked(const TileMap &map) const;
+    // folder the tiles of the map are kept in
+    QString mapPath(int map) const;
+
+    // maps whose source did not answer, with what it said: reported once until it answers again
+    QHash<int, QString> _down;
+    void sourceDown(int map, const QString &reason, bool refused = false);
+    void sourceUp(int map);
+
+    // downloader
     QNetworkAccessManager *net;
     QByteArray userAgent;
-    QString language;
-    QString versionGoogleMaps;
-    QNetworkReply *downloadRequest(QNetworkRequest *request);
-    QHash<QNetworkReply *, quint64> reqMap;
+    void prepare(QNetworkRequest *request);
+    // what a server said of a refusal, never the address: a key may be in it
+    static QString refusal(QNetworkReply *reply, const QByteArray &body);
 
-    QList<quint64> pendingDownloads;
-    QList<quint64> downloads;
+    // A tile is drawn of layers: the base and the names over it. A layer's tile is asked
+    // at the tile's zoom or, where its source has none there, at the zoom above,
+    // to be drawn enlarged.
+    struct Layer
+    {
+        enum State {
+            Pending,
+            Ready,
+            None,
+        };
+        State state{Pending};
+        int up{}; // zoom levels above the tile
+        QByteArray data;
+    };
+    struct Job
+    {
+        QList<Layer> layers;
+    };
+    QHash<quint64, Job> _jobs; // tiles asked, by uid
 
-    int getServerNum(int x, int y, int max);
-    void getSecGoogleWords(int x, int y, QString &sec1, QString &sec2);
-    bool checkGoogleVersion(QNetworkRequest *request);
+    // layer tiles on their way, with the tiles waiting for each
+    QHash<quint64, QList<quint64>> _flights;
+    QHash<QNetworkReply *, quint64> _replies;
+    // layer tiles fetched recently, empty for none there: several tiles are drawn of one above
+    QCache<quint64, QByteArray> _fetched;
 
-    bool checkImage(const QByteArray &data);
+    static quint64 layerKey(quint64 uid, int layer, int up);
+    static int layerMap(quint64 key);
+    static int layerIndex(quint64 key);
 
-    int requestCount() { return reqMap.size(); }
+    void request(quint64 uid);
+    void ask(quint64 uid, int layer);
+    void fetch(quint64 key);
+    void landed(quint64 uid, int layer, const QByteArray &data);
+    void finish(quint64 uid);
+    void done(quint64 uid, const QByteArray &data);
+    void fail(quint64 uid, const QString &reason);
+    void failed(quint64 uid, const QString &reason);
+    void failFlight(quint64 key, const QString &reason);
 
-    QString getFileName(quint64 uid);
+    // layers drawn to one image, in a worker thread
+    struct Piece
+    {
+        QByteArray data;
+        int up;
+    };
+    static QByteArray compose(QList<Piece> pieces, int x, int y);
 
-    // read tile from the cache on disk
+    static bool isImage(const QByteArray &data);
+    static bool esriBlank(const QByteArray &data);
+
+    // Google Map Tiles API: a tile is asked with a session of its kind of map
+    struct Session
+    {
+        QString token;
+        qint64 ends{}; // [ms] since epoch
+        bool asking{};
+        QList<quint64> waiting; // layer tiles to fetch when the session is known
+        QString refused;        // what the server said
+        qint64 refusedUntil{};  // [ms] since epoch, not asked again before
+    };
+    QHash<int, Session> _sessions; // by map
+    QHash<QNetworkReply *, int> _sessionReplies;
+    void sessionBegin(int map);
+    void sessionRefused(int map, const QString &reason);
+
+    // everything asked of the sources is dropped, to be asked anew
+    void reset();
+
+    int requestCount() { return _jobs.size(); }
+
+    // tile on disk
     bool readTile(quint64 uid, QByteArray *data);
+    void saveTile(quint64 uid, const QByteArray &data);
 
     // visible area
     double _visLatN{}, _visLonW{}, _visLatS{}, _visLonE{};
     int _visZoom{};
-    QString _visMapType;
-    QString _visProvider;
 
     struct TileArea
     {
         double latN, lonW, latS, lonE;
         int zoomFrom, zoomTo;
-        MapID type;
+        int map;
     };
     TileArea currentArea() const;
-    bool providerSupported() const { return _visProvider.isEmpty() || _visProvider == "default"; }
+    // an area is downloaded of a map whose provider allows it only
+    bool areaAllowed() const { return map().keep == TileKeep::Regions && locked(map()).isEmpty(); }
 
     // tile columns [x1..x2] of the area at zoom level, two ranges when crossing the antimeridian
     static QList<QPair<int, int>> tileColumns(double lonW, double lonE, int zoom);
@@ -169,11 +249,8 @@ private:
     void updateAreaStatus();
 
 private slots:
-    void download(quint64 uid);
-
-    void networkReplyError(QNetworkReply::NetworkError error);
-    void networkReplyFinished();
-    void versionReplyFinished();
+    void fetched();
+    void sessionReply();
 
     void downloadArea();
     void areaStop();
@@ -181,7 +258,6 @@ private slots:
 
 public slots:
     void loadTile(quint64 uid);
-    void saveTile(quint64 uid, uint version, const QByteArray &data);
     void loadCancel(quint64 uid);
     void abort();
 
@@ -190,4 +266,8 @@ signals:
     void tileError(quint64 uid, QString errorString);
 
     void requestCountChanged();
+
+    void mapChanged();
+    // tiles drawn are no longer what their source gives: to be asked anew
+    void tilesChanged();
 };

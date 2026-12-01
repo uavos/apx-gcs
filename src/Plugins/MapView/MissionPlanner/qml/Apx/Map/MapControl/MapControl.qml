@@ -47,18 +47,46 @@ Control {
     //internal
     property var mapPlugin: apx.tools.missionplanner
 
+    // tiles loader: resolves the map settings to a map there is, says its credit
+    readonly property var tiles: (apx.tools && apx.tools.location) ? apx.tools.location : null
+
+    // map settings are given to the tiles loader as they are changed
+    readonly property string tilesSettings: [
+        mapPlugin.prefs.provider.text,
+        mapPlugin.prefs.maptype.text,
+        mapPlugin.prefs.google.text,
+        mapPlugin.prefs.custom.url.text,
+        mapPlugin.prefs.custom.attribution.text,
+        mapPlugin.prefs.custom.keep.text
+    ].join("\n")
+    // not from the handler itself: the settings are written there, a binding loop
+    onTilesSettingsChanged: Qt.callLater(updateTiles)
+
+    function updateTiles()
+    {
+        if(!tiles) return
+        var prefs = mapPlugin.prefs
+        tiles.setKey("google", prefs.google.text)
+        tiles.setCustomMap(prefs.custom.url.text, prefs.custom.attribution.text, prefs.custom.keep.text)
+        tiles.setMap(prefs.provider.text, prefs.maptype.text)
+
+        // what there is to choose of, and names of before replaced with what they are resolved to
+        prefs.provider.enumStrings = tiles.mapProviders
+        prefs.maptype.enumStrings = tiles.mapTypes
+        if(prefs.provider.text !== tiles.mapProvider) prefs.provider.value = tiles.mapProvider
+        if(prefs.maptype.text !== tiles.mapType) prefs.maptype.value = tiles.mapType
+    }
+
     // report visible map area to the tiles loader (area download)
     Timer {
         id: areaUpdateTimer
         interval: 300
         onTriggered: {
-            if(!apx.tools.location) return
+            if(!tiles) return
             var r = mapView.visibleRegion.boundingGeoRectangle()
-            apx.tools.location.setVisibleArea(r.topLeft.latitude, r.topLeft.longitude,
-                                              r.bottomRight.latitude, r.bottomRight.longitude,
-                                              Math.floor(mapView.zoomLevel),
-                                              mapPlugin.prefs.maptype.text,
-                                              mapPlugin.prefs.provider.text.trim())
+            tiles.setVisibleArea(r.topLeft.latitude, r.topLeft.longitude,
+                                 r.bottomRight.latitude, r.bottomRight.longitude,
+                                 Math.floor(mapView.zoomLevel))
         }
     }
     Connections {
@@ -88,43 +116,33 @@ Control {
             focus: false
 
             color: "#333"
-            copyrightsVisible: false
+            // the credit of the tiles loader's map is shown below, another plugin shows its own
+            copyrightsVisible: !tiles
 
             Component.onCompleted: {
                 // assign plugin after map is created
-
-                // collect available providers
-                var plugin = Qt.createQmlObject(`import QtLocation 5.12; Plugin {}`, mapView)
-                mapPlugin.prefs.provider.enumStrings=plugin.availableServiceProviders
-                plugin.destroy()
-
-                plugin = Qt.createQmlObject(`
+                // tiles of every provider are drawn by the tiles loader plugin
+                var plugin = Qt.createQmlObject(`
                     import QtLocation 5.12
                     Plugin {
                         preferred: [
-                            mapPlugin.prefs.provider.text.trim(),
+                            "default",
                             "osm"
                         ]
                     }
                 `, mapView)
 
-
                 mapView.plugin=plugin
 
-                // collect available map types
-                var vtypes=[]
-                for(var i in mapView.supportedMapTypes){
-                    var mt=mapView.supportedMapTypes[i]
-                    vtypes.push(mt.description)
-                }
-                mapPlugin.prefs.maptype.enumStrings=vtypes
+                control.updateTiles()
             }
 
             activeMapType: {
-                var v = mapPlugin.prefs.maptype.text
+                // the map the settings are resolved to, by its name
+                var v = tiles ? tiles.mapId : ""
                 for(var i in mapView.supportedMapTypes){
                     var mt=mapView.supportedMapTypes[i]
-                    if(mt.description !== v) continue
+                    if(mt.name !== v) continue
                     return mt
                 }
                 return mapView.supportedMapTypes[0]
@@ -156,4 +174,5 @@ Control {
         }
 
     }
+
 }
