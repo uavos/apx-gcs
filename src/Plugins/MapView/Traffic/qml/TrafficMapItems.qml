@@ -34,7 +34,8 @@ MapItemGroup {
     z: 50
     visible: traffic.active
 
-    // airspaces (ATC)
+    // airspaces (ATC): the outline and, close enough, the label at the center
+    // (the name and the limits, "CTR Name SFC-3500 ft")
     MapItemView {
         id: airspaceView
         model: traffic.airspaces
@@ -43,6 +44,35 @@ MapItemGroup {
             line.color: model.color
             line.width: 1.5
             opacity: 0.8
+        }
+    }
+    MapItemView {
+        id: airspaceLabels
+        model: traffic.airspaces
+        delegate: MapQuickItem {
+            coordinate: model.center
+            zoomLevel: 0
+            visible: map.zoomLevel >= 8 // the labels of a country would cover the map zoomed out
+            anchorPoint.x: plate.width/2
+            anchorPoint.y: plate.height/2
+            z: 40
+            sourceItem: Rectangle {
+                id: plate
+                readonly property real fs: Style.fontSize*0.7
+                width: labelText.implicitWidth + fs*0.8
+                height: labelText.implicitHeight + fs*0.3
+                radius: 2
+                color: "#80000000"
+                border.color: model.color
+                border.width: 1
+                Text {
+                    id: labelText
+                    anchors.centerIn: parent
+                    text: model.label
+                    color: model.color
+                    font: apx.font_narrow(plate.fs)
+                }
+            }
         }
     }
 
@@ -55,6 +85,7 @@ MapItemGroup {
 
     Component.onCompleted: {
         map.addMapItemView(airspaceView)
+        map.addMapItemView(airspaceLabels)
         map.addMapItemView(aircraftView)
         traffic.setMapCenter(map.center)
     }
