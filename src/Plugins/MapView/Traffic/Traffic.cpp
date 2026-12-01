@@ -51,7 +51,7 @@ static constexpr double sep_radius_m = 500; // the separation, horizontal
 static constexpr double sep_alt_m = 150;    // and vertical
 static constexpr double horizon_red_s = 30; // red this close (the horizon, f_horizon, is yellow)
 static constexpr double reach_step_s = 2;   // the conflict scan time step
-static constexpr double alt_unc_m = 50;     // altitude uncertainty (baro vs the reference)
+static constexpr double alt_unc_m = 50;     // altitude uncertainty (the sensors, the geoid)
 static constexpr double omega_cap = qDegreesToRadians(6.0); // turn rate cap, rad/s
 // radar display rings, m (red and yellow)
 static constexpr double alert_radius_m = 2000;
@@ -800,10 +800,13 @@ void Traffic::onAdsbReply()
         a.distKm = o.distanceTo(a.coordinate) / 1000.0;
         a.brg = o.azimuthTo(a.coordinate);
         a.seenMs = now;
-        // the aircraft pressure altitude (every transponder reports it, the GNSS altitude
-        // only when there is no baro) against the unit altitude: the pressure altitude
-        // from sns.baro.mbar when the unit has it, est.pos.hmsl otherwise
-        double alt = qIsNaN(a.altBaroM) ? a.altGeomM : a.altBaroM;
+        // the altitude above the unit on a common datum only: the aircraft pressure altitude
+        // against the unit pressure altitude (sns.baro.mbar), the aircraft GNSS altitude
+        // against est.pos.hmsl (the geoid undulation is within the altitude uncertainty of
+        // the prediction). Mixed references differ by hundreds of metres (the QNH, the
+        // temperature), so the altitude is unknown otherwise: the prediction counts an
+        // unknown altitude as the same altitude
+        double alt = unit.baro ? a.altBaroM : a.altGeomM;
         a.dAltM = alt - unit.altM; // NaN when either is unknown
         // the relative position (east, north), m
         double rx = a.distKm * 1000 * std::sin(qDegreesToRadians(a.brg));
