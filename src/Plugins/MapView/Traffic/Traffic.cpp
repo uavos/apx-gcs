@@ -154,9 +154,16 @@ static double segDist(const QPointF &p, const QPointF &a, const QPointF &b)
     return std::hypot(p.x() - (a.x() + d.x() * u), p.y() - (a.y() + d.y() * u));
 }
 
-// the segments ab and cd cross (touching counts)
+// the segments ab and cd cross (touching counts): the orientation test together with the
+// overlap of the bounds, so that collinear and zero length segments (the rings at t = 0
+// are single points) count only when they really meet
 static bool segCross(const QPointF &a, const QPointF &b, const QPointF &c, const QPointF &d)
 {
+    auto overlap = [](double a1, double a2, double b1, double b2) {
+        return qMax(qMin(a1, a2), qMin(b1, b2)) <= qMin(qMax(a1, a2), qMax(b1, b2)) + 1e-9;
+    };
+    if (!overlap(a.x(), b.x(), c.x(), d.x()) || !overlap(a.y(), b.y(), c.y(), d.y()))
+        return false;
     auto side = [](const QPointF &p, const QPointF &q, const QPointF &r) {
         return (q.x() - p.x()) * (r.y() - p.y()) - (q.y() - p.y()) * (r.x() - p.x());
     };
