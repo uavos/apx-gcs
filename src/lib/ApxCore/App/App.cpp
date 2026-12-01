@@ -31,6 +31,8 @@
 #include <QFileOpenEvent>
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QQuickStyle>
 #include <QQuickView>
 #include <QScreen>
@@ -101,13 +103,24 @@ App::App(int &argc, char **argv, const QString &name, const QUrl &url)
     // Files are opened by the instance which is already running.
     // They are passed before the logging is set up: the log file is shared
     // by the instances and is truncated by every instance which opens it.
-    if (!files.isEmpty() && appInstances->isClient()
-        && appInstances->sendMessage(files.join('\n'), 2000, false)) {
-        _filesForwarded = true;
-        return;
+    // The list is sent as a JSON array: a file name may have any characters.
+    if (!files.isEmpty() && appInstances->isClient()) {
+        const QJsonDocument json(QJsonArray::fromStringList(files));
+        if (appInstances->sendMessage(QString::fromUtf8(json.toJson(QJsonDocument::Compact)),
+                                      2000,
+                                      false)) {
+            _filesForwarded = true;
+            return;
+        }
     }
     connect(appInstances, &AppInstances::messageReceived, this, [this](QString message) {
-        openFiles(message.split('\n', Qt::SkipEmptyParts));
+        QStringList fileNames;
+        const QJsonArray list = QJsonDocument::fromJson(message.toUtf8()).array();
+        for (const QJsonValue &v : list) {
+            if (!v.toString().isEmpty())
+                fileNames.append(v.toString());
+        }
+        openFiles(fileNames);
     });
     openFiles(files);
 
