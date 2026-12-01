@@ -156,6 +156,7 @@ void AppPlugins::load(const QStringList &names)
     loadFiles(libFiles);
     loadFiles(qmlFiles);
 
+    _loading++;
     for (auto p : *this) {
         if (p->f_enabled->value().toBool()) {
             p->load();
@@ -163,6 +164,7 @@ void AppPlugins::load(const QStringList &names)
             apxConsole() << tr("Loading skipped").append(":") << p->name;
         }
     }
+    _loading--;
 
     emit loaded();
     updateStatus();
@@ -286,6 +288,7 @@ void AppPlugins::loadGithubRepo(const QString &path)
         if (p)
             added.append(p);
     }
+    _loading++;
     for (auto p : added) {
         if (p->f_enabled->value().toBool()) {
             p->load();
@@ -293,13 +296,17 @@ void AppPlugins::loadGithubRepo(const QString &path)
             apxConsole() << tr("Loading skipped").append(":") << p->name;
         }
     }
+    _loading--;
     updateStatus();
 }
 
-void AppPlugins::removePlugin(AppPlugin *plugin)
+bool AppPlugins::removePlugin(AppPlugin *plugin)
 {
     if (!plugin || plugin->isLoaded())
-        return;
+        return false;
+    // the loader is in the middle of its work with the entries
+    if (isLoading())
+        return false;
     removeAll(plugin);
     if (plugin->f_enabled) {
         plugin->f_enabled->deleteFact();
@@ -307,6 +314,7 @@ void AppPlugins::removePlugin(AppPlugin *plugin)
     }
     plugin->deleteLater();
     updateStatus();
+    return true;
 }
 
 void AppPlugins::unload()

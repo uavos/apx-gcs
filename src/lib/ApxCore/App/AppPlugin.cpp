@@ -213,12 +213,16 @@ void AppPlugin::load()
 {
     if (control)
         return;
+    // UI events are processed while the plugin is loaded:
+    // the entry must not be removed until the loading has finished
+    plugins->_loading++;
     if (fileName.endsWith(".gcs") || fileName.endsWith(".so") || fileName.endsWith(".dylib")
         || fileName.endsWith(".bundle")) {
         loadLib();
     } else if (fileName.endsWith(".qml")) {
         loadQml();
     }
+    plugins->_loading--;
 }
 void AppPlugin::unload()
 {

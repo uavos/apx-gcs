@@ -193,6 +193,18 @@ void AppPluginsGithub::deleteRepo(AppPluginsGithubRepo *r)
 
 void AppPluginsGithub::removeRepo(AppPluginsGithubRepo *r)
 {
+    // already removed by a repeated request
+    if (!_repos.contains(r))
+        return;
+
+    // Plugins are loaded with UI events processed, so the removal may be requested while
+    // a plugin of the repository is being initialized. The loader works with the plugin
+    // entries and files: the removal is done when the loading has finished.
+    if (App::appPlugins()->isLoading()) {
+        QTimer::singleShot(100, r, [this, r]() { removeRepo(r); });
+        return;
+    }
+
     if (r->busy())
         r->abort();
     const QString path = r->dir().absolutePath();
