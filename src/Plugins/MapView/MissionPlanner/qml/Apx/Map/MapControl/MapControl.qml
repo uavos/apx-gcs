@@ -24,6 +24,8 @@ import QtLocation
 
 import QtQuick.Controls
 
+import Apx.Common
+
 import Apx.Map.Fleet
 import Apx.Map.Mission
 import Apx.Map.Navigation
@@ -43,6 +45,9 @@ Control {
     property alias map: mapView
 
     signal mapBackgroundItemLoaded(var item)
+
+    // width of the map credit in the bottom right corner, for the controls to leave it free
+    readonly property real creditsWidth: credits.visible ? credits.width + Style.spacing : 0
 
     //internal
     property var mapPlugin: apx.tools.missionplanner
@@ -175,4 +180,40 @@ Control {
 
     }
 
+    // credit of the map drawn: its provider's terms ask for it, always on the map
+    Rectangle {
+        id: credits
+        z: 100
+        readonly property string attribution: tiles ? tiles.mapAttribution : ""
+        readonly property string notice: tiles ? tiles.mapNotice : ""
+
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        width: creditsText.width + Style.spacing*2
+        height: creditsText.height + Style.spacing
+        visible: creditsText.text !== ""
+        color: "#A0000000"
+        radius: Style.spacing
+
+        Text {
+            id: creditsText
+            anchors.centerIn: parent
+            // two lines on a narrow map, the bottom bar keeps its place
+            width: Math.min(implicitWidth, control.width*0.45)
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignRight
+            textFormat: Text.StyledText
+            font: apx.font_narrow(Style.fontSize*0.7)
+            color: "#fff"
+            linkColor: "#9cf"
+            text: {
+                var lines = []
+                // why no tiles are drawn: a key not set, a server that refused
+                if(credits.notice) lines.push("<font color='#fc6'>" + credits.notice + "</font>")
+                if(credits.attribution) lines.push(credits.attribution)
+                return lines.join("<br>")
+            }
+            onLinkActivated: (link) => Qt.openUrlExternally(link)
+        }
+    }
 }
