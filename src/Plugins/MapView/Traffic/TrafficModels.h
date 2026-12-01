@@ -46,7 +46,8 @@ struct Aircraft
     double tauS{qInf()};      // time to the first possible conflict, s: 0 now, inf never
     int level{0};             // 0 other, 1 proximity, 2 alert
     bool own{false};          // our own aircraft (Traffic::f_own), grey, no alerts
-    qint64 seenMs{0};         // last reply that contained the aircraft
+    qint64 seenMs{0};         // last reply that contained the aircraft (the position is as of it)
+    double posAgeS{0};        // the age of the position when it could not be aligned (no track), s
 
     // altitude used for display and alerts: GNSS when available, baro otherwise
     double altM() const { return qIsNaN(altGeomM) ? altBaroM : altGeomM; }

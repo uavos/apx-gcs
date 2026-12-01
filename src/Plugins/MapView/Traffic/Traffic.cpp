@@ -195,13 +195,16 @@ static double ringGap(const QPolygonF &A, const QPolygonF &B, const QPointF &ob)
 
 // the first instant of the horizon when the possible positions of the aircraft (at rx, ry
 // east/north m and dAlt m above the unit, NaN counts as the same altitude) come closer
-// than the separation to the possible positions of the unit (a slice per scan step)
+// than the separation to the possible positions of the unit (a slice per scan step).
+// ageS is the age of the position when it could not be aligned to now (no track): the
+// aircraft has been moving that long already, its reach is taken that much later
 static double conflictTime(const QList<ReachSlice> &own, double rx, double ry, double dAlt,
-                           double v, double trackDeg, double vs, const ManeuverClass &mc)
+                           double v, double trackDeg, double vs, const ManeuverClass &mc,
+                           double ageS)
 {
     for (int k = 0; k < own.size(); ++k) {
         double t = k * reach_step_s;
-        auto s = reachSlice(v, trackDeg, vs, mc, t);
+        auto s = reachSlice(v, trackDeg, vs, mc, t + ageS);
         if (ringGap(own.at(k).ring, s.ring, QPointF(rx, ry)) >= sep_radius_m)
             continue;
         if (!qIsNaN(dAlt)) {
@@ -766,7 +769,8 @@ void Traffic::onAdsbReply()
         a.coordinate = QGeoCoordinate(lat.toDouble(), lon.toDouble());
         if (a.hex.isEmpty() || !a.coordinate.isValid())
             continue;
-        if (j.value("seen_pos").toDouble() > adsb_seen_pos_max)
+        double posAgeS = j.value("seen_pos").toDouble(); // the age of the position, s
+        if (posAgeS > adsb_seen_pos_max)
             continue; // the position is too old
         a.callsign = j.value("flight").toString().trimmed();
         a.type = j.value("t").toString();
@@ -800,9 +804,23 @@ void Traffic::onAdsbReply()
         if (!rate.isDouble())
             rate = j.value("geom_rate");
         a.vsMs = rate.toDouble() * 0.3048 / 60.0;
+        // the position comes with its age (seen_pos, up to a minute for a weak signal): it
+        // is brought to now along the ground track (dead reckoning, the altitude by the
+        // vertical speed), so that the distance, the prediction and the extrapolation of
+        // the views all start from the same moment. Without a track the position stays
+        // where it was reported and the prediction grows its reach by the age instead
+        if (a.trackValid && posAgeS > 0 && !a.onGround) {
+            a.coordinate = a.coordinate.atDistanceAndAzimuth(a.gsKt * kt_to_ms * posAgeS, a.track);
+            if (!qIsNaN(a.altBaroM))
+                a.altBaroM += a.vsMs * posAgeS;
+            if (!qIsNaN(a.altGeomM))
+                a.altGeomM += a.vsMs * posAgeS;
+            posAgeS = 0;
+        }
+        a.posAgeS = posAgeS;
         a.distKm = o.distanceTo(a.coordinate) / 1000.0;
         a.brg = o.azimuthTo(a.coordinate);
-        a.seenMs = now;
+        a.seenMs = now; // the position is as of now (aligned or by the reply time)
         // the altitude above the unit on a common datum only: the aircraft pressure altitude
         // against the unit pressure altitude (sns.baro.mbar), the aircraft GNSS altitude
         // against est.pos.hmsl (the geoid undulation is within the altitude uncertainty of
@@ -828,7 +846,8 @@ void Traffic::onAdsbReply()
             auto mc = maneuverClass(a.category);
             if (!a.trackValid)
                 mc.disc = true; // the direction is unknown
-            a.tauS = conflictTime(ownSlices, rx, ry, a.dAltM, a.gsKt * kt_to_ms, a.track, a.vsMs, mc);
+            a.tauS = conflictTime(ownSlices, rx, ry, a.dAltM, a.gsKt * kt_to_ms, a.track, a.vsMs, mc,
+                                  a.posAgeS);
             a.level = a.tauS <= redT ? 2 : a.tauS <= T ? 1 : 0;
         }
         list.append(a);
