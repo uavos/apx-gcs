@@ -196,6 +196,10 @@ QString HttpService::reply_mandala(const QString &req)
         MandalaFact *f = nullptr;
         if (s.startsWith("descr")) {
             doDescr = true;
+        } else if (s.endsWith('=')) {
+            // "name=" with no value is a read: HTTP clients that rebuild the query
+            // (cpp-httplib) turn "?a&b" into "?a=&b="
+            f = mandala->fact(s.left(s.size() - 1));
         } else if (s.contains('=')) {
             QString sname = s.left(s.indexOf('='));
             if (sname == "scr") {
