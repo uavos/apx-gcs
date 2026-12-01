@@ -208,15 +208,19 @@ Item {
         var y = (!isNaN(a.dAltM) && !isNaN(unitAltM)) ? unitAltM + a.dAltM : (isNaN(a.altM) ? 0 : a.altM)
         return { x: d*Math.sin(b), y: y, z: d*Math.cos(b) }
     }
-    // extrapolated by the velocity since the reply (dead reckoning, clamped)
+    // extrapolated by the velocity since the reply (dead reckoning, clamped): along the
+    // ground track only when one is reported, an aircraft without it stays put between
+    // the replies (a heading need not be the direction of the motion)
     function targetPos(a, nowMs)
     {
         var p = replyPos(a)
         var age = Math.min(Math.max((nowMs - a.seenMs)/1000, 0), 5)
-        var v = a.gsKt*0.514444
-        var t = a.track*Math.PI/180
-        p.x += v*age*Math.sin(t)
-        p.z += v*age*Math.cos(t)
+        if (a.trackValid) {
+            var v = a.gsKt*0.514444
+            var t = a.track*Math.PI/180
+            p.x += v*age*Math.sin(t)
+            p.z += v*age*Math.cos(t)
+        }
         if (!isNaN(a.altM))
             p.y += a.vsMs*age
         return p
