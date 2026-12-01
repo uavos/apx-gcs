@@ -67,6 +67,8 @@ public:
     Q_INVOKABLE static QObject *loadQml(const QString &qmlFile, const QVariantMap &opts);
     // read a text file (path, file:// or qrc: url), empty string when missing
     Q_INVOKABLE static QString loadText(const QString &fileName);
+    // append a line to a text file (path or file:// url), creates the directories
+    Q_INVOKABLE static bool appendText(const QString &fileName, const QString &line);
     // parse JSON file (path or file:// url) into JS object; invalid value when the file is missing, empty object on parse error
     Q_INVOKABLE static QVariant loadJson(const QString &fileName);
     // write JSON text to file (path or file:// url), creates directories

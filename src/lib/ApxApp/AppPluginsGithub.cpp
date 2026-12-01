@@ -54,7 +54,7 @@ AppPluginsGithub::AppPluginsGithub(Fact *parent)
                           "download",
                           tr("Install"),
                           tr("Download the plugin library of the latest release for this version"),
-                          Action | Apply | CloseOnTrigger,
+                          Action | Apply | BackOnTrigger,
                           "download");
     connect(f_download, &Fact::triggered, this, &AppPluginsGithub::install);
 

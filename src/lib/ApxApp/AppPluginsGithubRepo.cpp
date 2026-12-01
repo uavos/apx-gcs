@@ -96,7 +96,7 @@ void AppPluginsGithubRepo::init()
                         "remove",
                         tr("Remove"),
                         tr("Delete the plugin folder"),
-                        Action | Remove | CloseOnTrigger,
+                        Action | Remove | BackOnTrigger,
                         "delete");
 
     // GithubPackages
