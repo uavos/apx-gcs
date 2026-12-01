@@ -11,7 +11,8 @@ A scene is a folder with a `start.sh` script, its worlds and models. The script 
 Options:
 
 * `Scene folder` - the folder with `start.sh`;
-* `Vehicle` - what carries the camera and follows the target (`--vehicle`): `quad` flies behind the airplane, `turret` stands on the ground on two servos. The NAVAI tracker always runs on the camera and the vehicle is driven by it;
+* `Vehicle` - what carries the camera (`--vehicle`): `quad` flies by the physics of the scene, `turret` stands on the ground on two servos, `plane` (S1C) and `fw10` are flown by X-Plane and the SIL autopilot, which must be running;
+* `System` - what is tested on the camera (`--system`): `tracking` is the NAVAI tracker following a target, `hen` drives the turret, `navai` is a flight along the terrain with the camera looking down, `none` is the scene only; `default` takes the one of the vehicle;
 * `NAVAI folder` - where the tracker is, when it is not next to the scene folder;
 * `No window` - do not open the Gazebo window (`--headless`);
 * `Autopilot` - run the SIL autopilot (the `sim` application of the firmware package, the one the Simulator plugin uses) together with the scene (the quad only: the turret has no autopilot). The scene sends it the sensors of its vehicle, so the vehicle appears as a unit: map position, attitude, speed, altitude.

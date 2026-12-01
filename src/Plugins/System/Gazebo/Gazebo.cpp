@@ -43,8 +43,18 @@ Gazebo::Gazebo(Fact *parent)
                          tr("What carries the camera and follows the target by the tracker"),
                          Enum | PersistentValue,
                          "target");
-    f_vehicle->setEnumStrings({"quad", "turret", "turret-hen"});
+    f_vehicle->setEnumStrings({"quad", "turret", "plane", "fw10"});
     f_vehicle->setDefaultValue("quad");
+
+    // what is tested on the vehicle: config/systems/<system>.json of the scene folder
+    f_system = new Fact(this,
+                        "system",
+                        tr("System"),
+                        tr("What works on the camera: default is the one of the vehicle"),
+                        Enum | PersistentValue,
+                        "eye");
+    f_system->setEnumStrings({"default", "tracking", "hen", "navai", "none"});
+    f_system->setDefaultValue("default");
 
     f_navai = new Fact(this,
                        "navai",
@@ -146,6 +156,8 @@ void Gazebo::launch()
 
     QStringList args;
     args << "--vehicle" << f_vehicle->text();
+    if (f_system->text() != "default")
+        args << "--system" << f_system->text();
     if (f_headless->value().toBool())
         args << "--headless";
 

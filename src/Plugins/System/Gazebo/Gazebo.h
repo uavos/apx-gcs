@@ -19,6 +19,7 @@ public:
 
     Fact *f_path;
     Fact *f_vehicle;
+    Fact *f_system;
     Fact *f_navai;
     Fact *f_headless;
     Fact *f_autopilot;
