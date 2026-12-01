@@ -167,6 +167,43 @@ void Joystick::updateHat(int i, quint8 v)
     }
 }
 
+QJsonObject Joystick::validConfig(QJsonObject config)
+{
+    const struct
+    {
+        const char *name;
+        int max;
+    } groups[] = {
+        {"axes", MaxAxes},
+        {"buttons", MaxButtons},
+        {"hats", MaxHats * 4}, // a hat is four controls
+    };
+
+    QJsonObject conf = config.value("config").toObject();
+    bool changed = false;
+    for (const auto &g : groups) {
+        const QJsonArray controls = conf.value(g.name).toArray();
+        QJsonArray valid;
+        for (const QJsonValue &v : controls) {
+            const int id = v.toObject().value("id").toInt();
+            if (id >= 1 && id <= g.max)
+                valid.append(v);
+        }
+        if (valid.size() == controls.size())
+            continue;
+        qWarning() << "Joystick config" << config.value("title").toString() << g.name
+                   << "ignored:" << controls.size() - valid.size();
+        changed = true;
+        if (valid.isEmpty())
+            conf.remove(g.name);
+        else
+            conf.insert(g.name, valid);
+    }
+    if (changed)
+        config["config"] = conf;
+    return config;
+}
+
 void Joystick::addControls(Fact *axes, Fact *buttons, Fact *hats, int na, int nb, int nh)
 {
     while (axes->size() < na) {

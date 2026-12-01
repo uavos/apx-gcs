@@ -116,9 +116,12 @@ void JoystickConfig::load(const QJsonObject &config)
     const QJsonObject conf = config["config"].toObject();
     int cnt[3] = {6, 16, 4};
     const char *names[3] = {"axes", "buttons", "hats"};
+    // Configurations are validated when they are read (Joystick::validConfig),
+    // the limits are applied here too: a control is created for every number.
+    const int limits[3] = {Joystick::MaxAxes, Joystick::MaxButtons, Joystick::MaxHats * 4};
     for (int i = 0; i < 3; ++i) {
         for (const auto jsv : conf[names[i]].toArray())
-            cnt[i] = qMax(cnt[i], jsv.toObject().value("id").toInt());
+            cnt[i] = qMax(cnt[i], qMin(jsv.toObject().value("id").toInt(), limits[i]));
     }
     // never hide controls of the configuration: hidden ones are lost on save
     f_naxes->setMax(qMax(cnt[0], f_naxes->max().toInt()));

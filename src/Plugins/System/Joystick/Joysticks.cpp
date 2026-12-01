@@ -535,7 +535,7 @@ void Joysticks::loadConfigs()
             QJsonDocument json = QJsonDocument::fromJson(file.readAll());
             file.close();
             for (const auto i : json["configs"].toArray()) {
-                const auto jso = i.toObject();
+                const auto jso = Joystick::validConfig(i.toObject());
                 QString uid = jso.value("uid").toString();
                 QString name = jso.value("name").toString();
                 int index = jso.value("index").toVariant().toInt();
@@ -657,7 +657,7 @@ void Joysticks::importConfigs()
 
     int cnt = 0;
     for (const auto jsv : json["configs"].toArray()) {
-        auto jso = jsv.toObject();
+        auto jso = Joystick::validConfig(jsv.toObject());
         if (jso.value("config").toObject().isEmpty())
             continue;
         if (jso.value("uid").toString().isEmpty())

@@ -66,6 +66,17 @@ public:
     void loadConfig(const QJsonObject &config);
     QJsonObject saveConfig();
 
+    // The greatest numbers of controls of a device: more than the system can
+    // report (Linux: 63 axes, 767 buttons, 4 hats). Controls are created for
+    // every number up to the greatest one found in a configuration,
+    // so a configuration is not allowed to have numbers beyond these.
+    static constexpr int MaxAxes = 256;
+    static constexpr int MaxButtons = 1024;
+    static constexpr int MaxHats = 64;
+    // The configuration without settings of controls which can't exist.
+    // Configurations come from files, which may be edited or damaged.
+    static QJsonObject validConfig(QJsonObject config);
+
     // Controls of a device and their settings ("config" object of a configuration),
     // shared with the editor of saved configurations.
     // Controls are appended until the given numbers are reached.
