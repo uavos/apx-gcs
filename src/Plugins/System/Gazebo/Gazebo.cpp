@@ -53,7 +53,7 @@ Gazebo::Gazebo(Fact *parent)
                         tr("What works on the camera: default is the one of the vehicle"),
                         Enum | PersistentValue,
                         "eye");
-    f_system->setEnumStrings({"default", "tracking", "hen", "navai", "none"});
+    f_system->setEnumStrings({"default", "tracking", "hen", "navai", "guide", "navai-guide", "none"});
     f_system->setDefaultValue("default");
 
     f_navai = new Fact(this,
