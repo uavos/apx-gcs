@@ -56,24 +56,6 @@ App::App(int &argc, char **argv, const QString &name, const QUrl &url)
     m_prefs = new AppPrefs(this);
     m_lang = m_prefs->loadValue("lang").toString();
 
-    //setup logging
-    m_appLog = new AppLog(this);
-    m_appNotify = new AppNotify(this);
-    m_notifyModel = new AppNotifyListModel(m_appNotify);
-
-    connect(m_appNotify, &AppNotify::notification, this, [](QString msg) {
-        if (!msg.isEmpty())
-            sound(msg);
-    });
-
-    //load
-    loadTranslations();
-
-    qRegisterMetaType<QScreen *>("QScreen");
-
-    qmlRegisterUncreatableType<App>("APX.Facts", 1, 0, "App", "Reference only");
-    qmlRegisterUncreatableType<AppNotify>("APX.Facts", 1, 0, "AppNotify", "Reference only");
-
     //---------------------------------------
     // command line options
     QCommandLineParser parser;
@@ -116,7 +98,9 @@ App::App(int &argc, char **argv, const QString &name, const QUrl &url)
 
     appInstances = new AppInstances(this);
 
-    // files are opened by the instance which is already running
+    // Files are opened by the instance which is already running.
+    // They are passed before the logging is set up: the log file is shared
+    // by the instances and is truncated by every instance which opens it.
     if (!files.isEmpty() && appInstances->isClient()
         && appInstances->sendMessage(files.join('\n'), 2000, false)) {
         _filesForwarded = true;
@@ -126,6 +110,24 @@ App::App(int &argc, char **argv, const QString &name, const QUrl &url)
         openFiles(message.split('\n', Qt::SkipEmptyParts));
     });
     openFiles(files);
+
+    //setup logging
+    m_appLog = new AppLog(this);
+    m_appNotify = new AppNotify(this);
+    m_notifyModel = new AppNotifyListModel(m_appNotify);
+
+    connect(m_appNotify, &AppNotify::notification, this, [](QString msg) {
+        if (!msg.isEmpty())
+            sound(msg);
+    });
+
+    //load
+    loadTranslations();
+
+    qRegisterMetaType<QScreen *>("QScreen");
+
+    qmlRegisterUncreatableType<App>("APX.Facts", 1, 0, "App", "Reference only");
+    qmlRegisterUncreatableType<AppNotify>("APX.Facts", 1, 0, "AppNotify", "Reference only");
 
     //styles
     QQuickStyle::setStyle("Material");

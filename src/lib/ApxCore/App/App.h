@@ -124,9 +124,9 @@ protected:
     AppEngine *m_engine{};
     QQuickWindow *m_window;
     double m_scale;
-    AppNotify *m_appNotify;
-    AppNotifyListModel *m_notifyModel;
-    AppLog *m_appLog;
+    AppNotify *m_appNotify{};
+    AppNotifyListModel *m_notifyModel{};
+    AppLog *m_appLog{};
     AppPrefs *m_prefs;
     QString m_lang;
 
