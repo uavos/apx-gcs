@@ -207,6 +207,9 @@ void AppPluginsGithub::removeRepo(AppPluginsGithubRepo *r)
 
     if (r->busy())
         r->abort();
+    // an aborted check reports nothing, so it is not waited for anymore:
+    // the repository may stay in the list when its folder can't be deleted
+    _checking.remove(r);
     const QString path = r->dir().absolutePath();
 
     // the entry is kept when the folder can't be deleted, so the removal can be retried
