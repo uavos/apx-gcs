@@ -26,7 +26,9 @@ import QtQml
 import Apx.Common
 
 // 3D traffic scene on a Canvas (QtQuick3D is not a project dependency): ENU world
-// around the unit, the sea level (AMSL 0) is the ground grid. The aircraft are drawn
+// around the unit, the ground grid is the zero of the unit altitude reference (PA or
+// HMSL, the header says which); the aircraft are placed by their altitude above the
+// unit on that datum (dimmed when it is unknown and the reported altitude is used). The aircraft are drawn
 // (the airborne ones, the ground traffic of an airport is left out) at their reported
 // positions extrapolated by velocity between the ADS-B replies
 // (smoothed, no jumps), with the velocity vector (60 s), an altitude stem down to the
@@ -123,6 +125,7 @@ Item {
             readonly property bool own: model.own
             readonly property bool onGround: model.onGround
             readonly property real altM: model.altM
+            readonly property real dAltM: model.dAltM
             readonly property real gsKt: model.gsKt
             readonly property real track: model.track
             readonly property bool trackValid: model.trackValid
@@ -194,12 +197,16 @@ Item {
         autoRotate = true
     }
 
-    // ENU of an aircraft at its last reply, m (x east, z north, y AMSL)
+    // ENU of an aircraft at its last reply, m (x east, z north, y up): the altitude is the
+    // unit altitude plus the validated altitude above the unit (dAltM, the one the alerts
+    // use, on a common datum), so the scene agrees with the prediction; without it the
+    // reported altitude as is (an approximate placement, dimmed)
     function replyPos(a)
     {
         var b = a.brg*Math.PI/180
         var d = a.distKm*1000
-        return { x: d*Math.sin(b), y: isNaN(a.altM) ? 0 : a.altM, z: d*Math.cos(b) }
+        var y = (!isNaN(a.dAltM) && !isNaN(unitAltM)) ? unitAltM + a.dAltM : (isNaN(a.altM) ? 0 : a.altM)
+        return { x: d*Math.sin(b), y: y, z: d*Math.cos(b) }
     }
     // extrapolated by the velocity since the reply (dead reckoning, clamped)
     function targetPos(a, nowMs)
@@ -429,7 +436,7 @@ Item {
                 continue
             }
             var col = levelColor(a.level, a.own)
-            var noAlt = isNaN(a.altM)
+            var noAlt = isNaN(a.dAltM) || isNaN(unitAltM) // the altitude above the unit is unknown
             var hl = traffic.highlighted === a.hex
 
             if (!a.onGround)
@@ -962,9 +969,11 @@ Item {
             font: apx.font_narrow(fs*1.4, true)
         }
         Text {
+            // the altitude reference of the scene: the unit altitude and its source, the
+            // aircraft are placed by their altitude above the unit on the same datum
             text: view.airborne + " " + qsTr("aircraft")
                   + (view.traffic && view.traffic.unitAltSrc
-                     ? "  " + view.traffic.unitAltSrc + " " + Math.round(view.unitAltM) + " m" : "")
+                     ? "  " + qsTr("ref") + " " + view.traffic.unitAltSrc + " " + Math.round(view.unitAltM) + " m" : "")
             color: "#AAAAAA"
             font: apx.font_narrow(fs)
         }
