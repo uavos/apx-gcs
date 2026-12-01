@@ -177,7 +177,7 @@ private:
 
     // NAVAI is not started from the ground while the board has no ready map:
     // its start commands in the nodes tree are greyed out. The board says so
-    // in the telemetry (est.usr.u1, u2) and, with the network link, in
+    // in the telemetry (est.usrw.w1, w2) and, with the network link, in
     // map_status packets; either is enough.
     void updateMapLock();
     void lockMapCommands(const QString &group, const QStringList &names, bool mapReady);
@@ -205,11 +205,11 @@ private:
     QPointer<Fact> f_camLat;
     QPointer<Fact> f_camLon;
 
-    // The user values NAVAI publishes through the autopilot (navai:
-    // pipelines/node/usr.py): u1 the map download percent, u3 the confidence
-    // of the last recognition in percent, u5 its error in metres.
+    // The user words NAVAI publishes through the autopilot, est.usrw.w1 to w6
+    // (navai: pipelines/node/usr.py): w1 the map download percent, w3 the
+    // confidence of the last recognition in percent, w5 its error in metres.
     QPointer<Fact> f_mapPercent;
-    QPointer<Fact> f_systemStatus; // u2: 1 the map is downloaded, 10 the download failed
+    QPointer<Fact> f_systemStatus; // w2: 1 the map is downloaded, 10 the download failed
     QPointer<Fact> f_resultPercent;
     QPointer<Fact> f_resultError;
 

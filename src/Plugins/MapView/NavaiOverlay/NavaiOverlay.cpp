@@ -544,19 +544,19 @@ void NavaiOverlay::bindUnit(Unit *unit)
             &lonKey
         );
 
-    // A position NAVAI recognized is sent to the autopilot and comes back in
-    // its telemetry as est.cam.lat/lon: it is drawn without the network link
-    // to the board, with the confidence (u3) and the error radius (u5).
-    f_resultPercent = factByAnyId(_mandalaFacts, {"est.usr.u3", "mandala.est.usr.u3", "usr.u3"});
-    f_resultError = factByAnyId(_mandalaFacts, {"est.usr.u5", "mandala.est.usr.u5", "usr.u5"});
-    for (Fact *coordinate : {f_camLat.data(), f_camLon.data()}) {
-        if (coordinate)
-            connect(coordinate, &Fact::valueChanged, this, [this]() { _camTimer.start(); });
-    }
+    // The confidence (usrw.w3) and the error radius (usrw.w5) of the last
+    // recognition come in the telemetry of the autopilot.
+    f_resultPercent = factByAnyId(_mandalaFacts, {"est.usrw.w3", "mandala.est.usrw.w3", "usrw.w3"});
+    f_resultError = factByAnyId(_mandalaFacts, {"est.usrw.w5", "mandala.est.usrw.w5", "usrw.w5"});
+    // est.cam.lat/lon are not NAVAI's: the camera guidance of the autopilot puts
+    // there the point the camera looks at. A recognized position comes over UDP
+    // only; these values are neither read as one nor written.
 
     // The state of NAVAI comes in the telemetry of the autopilot as user
-    // values (navai: pipelines/node/usr.py); u1 is the map download percent.
-    f_mapPercent = factByAnyId(_mandalaFacts, {"est.usr.u1", "mandala.est.usr.u1", "usr.u1"});
+    // words est.usrw.w1 to w6 (navai: pipelines/node/usr.py), not est.usr.u1
+    // to u6: those are written by hen and read by the camera guidance of the
+    // autopilot. w1 is the map download percent.
+    f_mapPercent = factByAnyId(_mandalaFacts, {"est.usrw.w1", "mandala.est.usrw.w1", "usrw.w1"});
     if (f_mapPercent) {
         connect(f_mapPercent, &Fact::valueChanged, this, [this]() {
             f_plan->setDownloadPercent(qRound(f_mapPercent->value().toDouble()));
@@ -564,7 +564,7 @@ void NavaiOverlay::bindUnit(Unit *unit)
         });
         f_plan->setDownloadPercent(qRound(f_mapPercent->value().toDouble()));
     }
-    f_systemStatus = factByAnyId(_mandalaFacts, {"est.usr.u2", "mandala.est.usr.u2", "usr.u2"});
+    f_systemStatus = factByAnyId(_mandalaFacts, {"est.usrw.w2", "mandala.est.usrw.w2", "usrw.w2"});
     if (f_systemStatus)
         connect(f_systemStatus, &Fact::valueChanged, this, &NavaiOverlay::updateMapLock);
     updateMapLock();
@@ -910,13 +910,9 @@ void NavaiOverlay::handleDatagram(
         return;
     }
 
-    // the result is drawn here; the same position in the telemetry is not drawn again
+    // the result is drawn here
     _lastUdpResultMs = QDateTime::currentMSecsSinceEpoch();
 
-    writeCameraFacts(
-        lat,
-        lon
-    );
 
     const QVariantList trajectoryCoordinates =
         parseTrajectory(packet.value("trajectory").toArray());
@@ -1222,7 +1218,7 @@ void NavaiOverlay::handleMapStatus(const QJsonObject &packet)
 
 void NavaiOverlay::updateMapLock()
 {
-    // The telemetry: the map is being downloaded (u1 above zero, or the
+    // The telemetry: the map is being downloaded (w1 above zero, or the
     // status "map download"), or its download failed (status 10).
     const int percent = f_mapPercent ? qRound(f_mapPercent->value().toDouble()) : 0;
     const int status = f_systemStatus ? qRound(f_systemStatus->value().toDouble()) : 0;

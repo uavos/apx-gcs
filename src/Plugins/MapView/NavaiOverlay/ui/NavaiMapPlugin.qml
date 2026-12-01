@@ -101,7 +101,7 @@ AppPlugin {
             }
 
             // The map download of the board, from the autopilot telemetry
-            // (est.usr.u1): shown at the top of the map while it runs.
+            // (est.usrw.w1): shown at the top of the map while it runs.
             Rectangle {
                 id: downloadBar
 

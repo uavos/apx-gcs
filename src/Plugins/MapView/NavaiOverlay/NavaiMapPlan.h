@@ -59,7 +59,7 @@ public:
     // False while the board downloads its map or the download failed.
     bool mapReady() const { return m_mapReady; }
     // The map download of the board as the autopilot telemetry carries it
-    // (est.usr.u1): 0 is not downloading, 1 to 100 the percent done. It comes
+    // (est.usrw.w1): 0 is not downloading, 1 to 100 the percent done. It comes
     // without the network link to the board.
     int downloadPercent() const { return m_downloadPercent; }
     void setDownloadPercent(int percent);
