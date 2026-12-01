@@ -168,6 +168,8 @@ QString AppPluginsGithubRepo::status() const
 
 void AppPluginsGithubRepo::updateStatus()
 {
+    if (!f_library) // retired
+        return;
     const QString tag = installedTag();
     setValue(tag);
     QString lib = _info.value("library").toString();
@@ -466,6 +468,19 @@ void AppPluginsGithubRepo::abort()
     _candidates.clear();
     _gh.abort();
     setProgress(-1);
+}
+
+void AppPluginsGithubRepo::retire()
+{
+    abort();
+    _info = {};
+    _checked = false;
+    _latestTag.clear();
+    for (auto f : {f_library, f_update, f_remove})
+        f->deleteFact();
+    f_library = f_update = f_remove = nullptr;
+    setValue(QVariant());
+    setDescr(tr("Removed, restart the application to unload the plugin"));
 }
 
 void AppPluginsGithubRepo::fail(const QString &msg)

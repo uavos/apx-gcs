@@ -85,6 +85,12 @@ public slots:
     void install();
     void abort();
 
+public:
+    // The repository is removed, but its plugin stays loaded until the application restarts.
+    // A loaded plugin may keep its settings under this entry (it finds the entry by its path),
+    // so the entry is left in place, without the release info and the management actions.
+    void retire();
+
 signals:
     void checked();
     // the library file is replaced, libPath is AppDirs::githubPlugins()/<repo>/<Name>.so

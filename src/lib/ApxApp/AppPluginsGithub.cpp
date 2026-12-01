@@ -191,6 +191,19 @@ void AppPluginsGithub::deleteRepo(AppPluginsGithubRepo *r)
     updateStatus();
 }
 
+// The plugin of a removed repository is loaded until restart and may keep its settings
+// under the repository entry: deleting the entry would delete the settings in use.
+void AppPluginsGithub::retireRepo(AppPluginsGithubRepo *r)
+{
+    _repos.removeAll(r);
+    _checking.remove(r);
+    _retired.append(r);
+    r->disconnect(this);
+    r->retire();
+    r->setSection(tr("Removed"));
+    updateStatus();
+}
+
 void AppPluginsGithub::removeRepo(AppPluginsGithubRepo *r)
 {
     // already removed by a repeated request
@@ -230,9 +243,12 @@ void AppPluginsGithub::removeRepo(AppPluginsGithubRepo *r)
         plugins->removePlugin(p);
     }
     apxMsg() << title().append(':') << tr("Removed") << r->repo();
-    if (restart)
+    if (restart) {
         apxMsgW() << title().append(':')
                   << tr("Restart the application to unload the removed plugin");
+        retireRepo(r);
+        return;
+    }
     deleteRepo(r);
 }
 
@@ -251,6 +267,14 @@ void AppPluginsGithub::install()
     }
     if (repo(name) || QFileInfo::exists(dir().absoluteFilePath(name))) {
         apxMsgW() << title().append(':') << tr("Already installed") << name;
+        return;
+    }
+    // the entry of the removed repository is still used by its loaded plugin
+    for (auto r : _retired) {
+        if (r->repo().compare(name, Qt::CaseInsensitive) != 0)
+            continue;
+        apxMsgW() << title().append(':')
+                  << tr("Restart the application to install the removed plugin again");
         return;
     }
     if (_installing) {

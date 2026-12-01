@@ -61,6 +61,8 @@ public:
 private:
     QList<AppPluginsGithubRepo *> _repos;
     AppPluginsGithubRepo *_installing{};
+    // removed repositories with a plugin which stays loaded until restart, see retireRepo
+    QList<AppPluginsGithubRepo *> _retired;
     QSet<AppPluginsGithubRepo *> _checking; // release checks started by checkForUpdates and not finished yet
 
     static QDir dir();
@@ -70,6 +72,8 @@ private:
     void connectRepo(AppPluginsGithubRepo *r);
     void removeRepo(AppPluginsGithubRepo *r);
     void deleteRepo(AppPluginsGithubRepo *r);
+    // the repository is not managed anymore, its entry stays for the loaded plugin
+    void retireRepo(AppPluginsGithubRepo *r);
 
     void updateStatus();
 
