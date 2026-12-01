@@ -304,6 +304,12 @@ Joystick *Joysticks::addJoystick(const JoystickDeviceInfo &info, int device_inde
 // Such config is found by the hardware model id alone and is given to the
 // first controller of the model. It is left intact for the older versions:
 // the controller saves its config with the new identity when it is loaded.
+//
+// Not migrated: configs of the game controllers which SDL accessed through
+// its HIDAPI drivers (PS4, PS5, Switch and alike). SDL marked their ids with
+// the driver signature and numbered their controls in its own way, different
+// for each driver, so the saved settings would be assigned to wrong controls.
+// Such controller is configured again.
 int Joysticks::legacyConfigIndex(const QString &uid)
 {
     int ci = -1;
