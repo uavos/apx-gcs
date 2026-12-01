@@ -349,25 +349,54 @@ void AppPluginsGithub::repoInstalled(QString libPath)
         r->f_remove->setVisible(true);
     }
 
-    // load the plugin when it is not loaded yet (new or disabled by version mismatch)
+    loadInstalled(libPath);
+    updateStatus();
+}
+
+// The installed library is given to the plugins loader
+void AppPluginsGithub::loadInstalled(const QString &libPath)
+{
     auto plugins = App::appPlugins();
+    const QString repoPath = QFileInfo(libPath).absolutePath();
     auto p = plugins->plugin(AppPlugins::pluginName(libPath));
     if (!p) {
-        plugins->loadGithubRepo(QFileInfo(libPath).absolutePath());
-    } else if (p->libFileName != libPath) {
+        // not loaded yet: new, or disabled by the version mismatch
+        plugins->loadGithubRepo(repoPath);
+        return;
+    }
+    // the plugin of another origin: the installer doesn't take over such plugins
+    if (!p->libFileName.startsWith(repoPath + "/")) {
         apxMsgW() << title().append(':') << tr("Plugin with the same name is loaded from")
                   << p->libFileName;
-    } else if (p->isLoaded()) {
+        return;
+    }
+    if (p->isLoaded()) {
         apxMsgW() << title().append(':')
                   << tr("Restart the application to reload the updated plugin");
-    } else if (p->f_enabled->value().toBool()) {
+        return;
+    }
+    if (p->libFileName != libPath) {
+        // The release has another library file name (Foo.gcs -> Foo.so) and the old file
+        // is deleted: the entry of the plugin, which is not loaded, is created again with
+        // the new file. The enabled setting is kept, it is stored by the plugin name.
+        if (!plugins->removePlugin(p)) {
+            // plugins are being loaded: the entries can't be changed until it is finished
+            QTimer::singleShot(100, this, [this, libPath]() {
+                if (QFileInfo::exists(libPath))
+                    loadInstalled(libPath);
+            });
+            return;
+        }
+        plugins->loadGithubRepo(repoPath);
+        return;
+    }
+    if (p->f_enabled->value().toBool()) {
         // the installed library failed to load on start: retry with the replacement
         p->f_enabled->setTitle(p->name);
         p->load();
         plugins->updateStatus();
     }
     // switched off by the user: loaded on the next start when enabled
-    updateStatus();
 }
 
 void AppPluginsGithub::repoFailed()

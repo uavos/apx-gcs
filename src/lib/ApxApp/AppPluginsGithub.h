@@ -77,6 +77,9 @@ private:
 
     void updateStatus();
 
+    // load the plugin of the installed library, or tell that a restart is needed
+    void loadInstalled(const QString &libPath);
+
 private slots:
     void install();
     void checkForUpdates();
