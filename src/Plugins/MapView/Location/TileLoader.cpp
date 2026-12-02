@@ -488,15 +488,6 @@ void TileLoader::fetch(quint64 key)
                       .arg(tx);
         break;
 
-    case TileMap::Template:
-        address = tmap.source;
-        address.replace("{s}", QString(QChar::fromLatin1("abc"[(tx + ty) % 3])));
-        address.replace("{z}", QString::number(z));
-        address.replace("{x}", QString::number(tx));
-        address.replace("{y}", QString::number(ty));
-        address.replace("{key}", QString::fromLatin1(QUrl::toPercentEncoding(_keys.value(tmap.key))));
-        break;
-
     case TileMap::Google: {
         auto &session = _sessions[m];
         if (session.token.isEmpty() || session.ends - SESSION_MARGIN <= now) {
@@ -533,11 +524,9 @@ QString TileLoader::refusal(QNetworkReply *reply, const QByteArray &body)
 {
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (status > 0) {
-        // Google and Mapbox say why in the answer
+        // Google says why in its answer
         const auto answer = QJsonDocument::fromJson(body).object();
         auto said = answer.value("error").toObject().value("message").toString();
-        if (said.isEmpty())
-            said = answer.value("message").toString();
         if (said.isEmpty())
             said = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
         return QString("%1 %2").arg(status).arg(said).trimmed();

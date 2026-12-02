@@ -35,7 +35,6 @@ struct TileMap
     enum Kind {
         Esri,     // source is a service of Esri's public tile server
         Google,   // source is a map type of the Google Map Tiles API
-        Template, // source is a tiles address with {z}, {x} and {y} in it, {key} where it asks one
         External, // tiles are given by the plugin that added the map, see TileLoader::addProvider
     };
 

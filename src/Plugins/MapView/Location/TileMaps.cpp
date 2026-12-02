@@ -27,10 +27,6 @@
 //   through its own packages only and forbid collecting tiles
 // - Google: Map Tiles API with a key of the user's; its terms forbid
 //   storing tiles or using them offline
-// - OpenTopoMap: tiles looked at may be kept (CC-BY-SA),
-//   its makers ask for no mass downloads
-// - Mapbox, MapTiler: with a key of the user's; nothing is kept, their terms
-//   were not read to the point of saying they allow it
 
 static QList<TileMap> maps()
 {
@@ -108,53 +104,6 @@ static QList<TileMap> maps()
          TileKeep::None,
          "google",
          false},
-        {"mapbox",
-         "satellite",
-         "Mapbox Satellite",
-         TileMap::Template,
-         "https://api.mapbox.com/v4/mapbox.satellite/{z}/{x}/{y}.jpg90?access_token={key}",
-         {},
-         "© <a href=\"https://www.mapbox.com/about/maps/\">Mapbox</a> © Maxar",
-         22,
-         TileKeep::None,
-         "mapbox",
-         false},
-        {"maptiler",
-         "satellite",
-         "MapTiler Satellite",
-         TileMap::Template,
-         "https://api.maptiler.com/maps/satellite/256/{z}/{x}/{y}.jpg?key={key}",
-         {},
-         "© <a href=\"https://www.maptiler.com/copyright/\">MapTiler</a>",
-         20,
-         TileKeep::None,
-         "maptiler",
-         false},
-        {"maptiler",
-         "hybrid",
-         "MapTiler Satellite with places and roads",
-         TileMap::Template,
-         "https://api.maptiler.com/maps/hybrid/256/{z}/{x}/{y}.jpg?key={key}",
-         {},
-         "© <a href=\"https://www.maptiler.com/copyright/\">MapTiler</a> "
-         "© <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors",
-         20,
-         TileKeep::None,
-         "maptiler",
-         false},
-        {"opentopomap",
-         "topo",
-         "OpenTopoMap",
-         TileMap::Template,
-         "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
-         {},
-         "Map data: © <a href=\"https://openstreetmap.org/copyright\">OpenStreetMap</a> "
-         "contributors, SRTM | Map style: © <a href=\"https://opentopomap.org\">OpenTopoMap</a> "
-         "(<a href=\"https://creativecommons.org/licenses/by-sa/3.0/\">CC-BY-SA</a>)",
-         17,
-         TileKeep::Cache,
-         {},
-         false},
     };
 }
 
@@ -170,8 +119,6 @@ const QList<TileKey> &TileMaps::keys()
         {"google",
          "Google API key",
          "Google Maps Platform key with the Map Tiles API enabled, from console.cloud.google.com"},
-        {"mapbox", "Mapbox access token", "Mapbox access token, from console.mapbox.com"},
-        {"maptiler", "MapTiler API key", "MapTiler Cloud key, from cloud.maptiler.com"},
     };
     return list;
 }
