@@ -36,7 +36,7 @@ struct TileMap
     enum Kind {
         Esri,     // source is a service of Esri's public tile server
         Google,   // source is a map type of the Google Map Tiles API
-        Template, // source is a tiles address with {z}, {x} and {y} in it
+        Template, // source is a tiles address with {z}, {x} and {y} in it, {key} where it asks one
     };
 
     QString provider; // name in the map settings
@@ -56,6 +56,17 @@ struct TileMap
     bool keeps() const { return keep != TileKeep::None; }
 };
 
+// a key of the user's own that a provider asks
+struct TileKey
+{
+    QString name; // name in the maps
+    QString title;
+    QString descr;
+
+    // the key is a secret of the application, see AppSecrets
+    QString secret() const { return QStringLiteral("tiles/") + name; }
+};
+
 namespace TileMaps {
 
 // every map there is, a tile's map is its index here
@@ -66,6 +77,9 @@ QStringList types(const QString &provider);
 
 // index of the map, -1 when there is none
 int find(const QString &provider, const QString &type);
+
+// keys the maps ask, one for all the maps of a provider
+const QList<TileKey> &keys();
 
 // provider with an address of the user's own
 constexpr const char *custom = "custom";
