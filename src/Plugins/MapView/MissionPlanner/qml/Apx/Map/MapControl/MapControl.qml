@@ -59,7 +59,6 @@ Control {
     readonly property string tilesSettings: [
         mapPlugin.prefs.provider.text,
         mapPlugin.prefs.maptype.text,
-        mapPlugin.prefs.google.text,
         mapPlugin.prefs.custom.url.text,
         mapPlugin.prefs.custom.attribution.text,
         mapPlugin.prefs.custom.keep.text
@@ -71,7 +70,6 @@ Control {
     {
         if(!tiles) return
         var prefs = mapPlugin.prefs
-        tiles.setKey("google", prefs.google.text)
         tiles.setCustomMap(prefs.custom.url.text, prefs.custom.attribution.text, prefs.custom.keep.text)
         tiles.setMap(prefs.provider.text, prefs.maptype.text)
 

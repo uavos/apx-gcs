@@ -64,7 +64,6 @@ public:
     // map settings, set by the map view
     // names not known are resolved to what there is: the first provider, its first type
     Q_INVOKABLE void setMap(QString provider, QString type);
-    Q_INVOKABLE void setKey(QString name, QString key);
     Q_INVOKABLE void setCustomMap(QString address, QString attribution, QString keep);
 
     // visible map area, reported by the map view
@@ -111,7 +110,10 @@ private:
     // maps: the table, with the custom map as the settings say it
     QList<TileMap> _maps;
     int _map{};
+    // keys of the providers: secrets of the application, as they are known
     QHash<QString, QString> _keys;
+    void setKey(QString name, QString key);
+    void loadKey();
     const TileMap &map() const { return _maps.at(_map); }
     // why no tile of the map can be asked: a key or an address not set
     QString locked(const TileMap &map) const;
@@ -181,7 +183,8 @@ private:
     static bool isImage(const QByteArray &data);
     static bool esriBlank(const QByteArray &data);
 
-    // Google Map Tiles API: a tile is asked with a session of its kind of map
+    // Google Map Tiles API: a tile is asked with a session of its kind of map.
+    // A refusal is held here for every map that asks a key.
     struct Session
     {
         QString token;
@@ -249,6 +252,8 @@ private:
     void updateAreaStatus();
 
 private slots:
+    void secretChanged(QString name);
+
     void fetched();
     void sessionReply();
 

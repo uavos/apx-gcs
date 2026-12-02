@@ -21,6 +21,11 @@
  */
 #include "MapPrefs.h"
 
+#include <App/AppSecrets.h>
+
+// secrets the tiles loader declares for the keys of the providers
+static const QString keysPrefix = QStringLiteral("tiles/");
+
 MapPrefs::MapPrefs(Fact *parent)
     : Fact(parent, "prefs", tr("Preferences"), tr("Map view settings"), Action | IconOnly, "wrench")
 {
@@ -32,10 +37,6 @@ MapPrefs::MapPrefs(Fact *parent)
                           Text | PersistentValue,
                           "earth-box");
     f_provider->setDefaultValue("esri");
-    f_provider->setEnumStrings(QStringList() << "esri"
-                                             << "google"
-                                             << "opentopomap"
-                                             << "custom");
 
     f_type = new Fact(this,
                       "maptype",
@@ -45,12 +46,23 @@ MapPrefs::MapPrefs(Fact *parent)
                       "terrain");
     f_type->setDefaultValue("hybrid");
 
-    f_google = new Fact(this,
-                        "google",
-                        tr("Google API key"),
-                        tr("Google Maps Platform key with the Map Tiles API enabled"),
-                        Text | PersistentValue,
-                        "key");
+    f_keys = new Fact(this,
+                      "keys",
+                      tr("API keys"),
+                      tr("Keys of the providers that ask one"),
+                      Group,
+                      "key");
+    auto secrets = AppSecrets::instance();
+    connect(secrets, &AppSecrets::declaredChanged, this, &MapPrefs::updateKeys);
+    connect(secrets, &AppSecrets::storageChanged, this, &MapPrefs::updateKeys);
+    updateKeys();
+
+    // read when the page is opened, not before: a locked keychain asks to unlock it
+    connect(f_keys, &Fact::triggered, this, [this]() {
+        auto secrets = AppSecrets::instance();
+        for (const auto &info : secrets->declared(keysPrefix))
+            secrets->load(info.name);
+    });
 
     f_custom = new Fact(this,
                         "custom",
@@ -84,4 +96,46 @@ MapPrefs::MapPrefs(Fact *parent)
                                                 << "cache"
                                                 << "regions");
     f_custom_keep->setDefaultValue("none");
+}
+
+void MapPrefs::updateKeys()
+{
+    auto secrets = AppSecrets::instance();
+
+    // where the keys are kept: never with the preferences
+    f_keys->setDescr(tr("Kept in").append(": ") + secrets->storage());
+
+    // a field for every key declared, as the tiles loader plugin is loaded
+    for (const auto &info : secrets->declared(keysPrefix)) {
+        const auto name = info.name.mid(keysPrefix.size());
+        if (f_keys->child(name))
+            continue;
+
+        auto f = new Fact(f_keys, name, info.title, info.descr, Text, "key");
+        const auto secret = info.name;
+        // the key itself is never shown
+        f->setValue(AppSecrets::mask(secrets->value(secret)));
+        connect(f, &Fact::valueChanged, this, [this, f, secret]() { keyEdited(f, secret); });
+        connect(secrets, &AppSecrets::changed, f, [f, secret](QString changed) {
+            if (changed == secret)
+                f->setValue(AppSecrets::mask(AppSecrets::instance()->value(secret)));
+        });
+    }
+}
+
+void MapPrefs::keyEdited(Fact *f, const QString &name)
+{
+    auto secrets = AppSecrets::instance();
+    const auto shown = AppSecrets::mask(secrets->value(name));
+    const auto text = f->value().toString().trimmed();
+    if (text == shown)
+        return; // shown by us
+
+    if (AppSecrets::masked(text)) {
+        // what is shown was edited: that is no key
+        f->setValue(shown);
+        return;
+    }
+    secrets->setValue(name, text);
+    f->setValue(AppSecrets::mask(text));
 }

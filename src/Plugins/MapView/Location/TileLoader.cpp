@@ -21,6 +21,7 @@
  */
 #include "TileLoader.h"
 #include <App/AppLog.h>
+#include <App/AppSecrets.h>
 #include <Fact/Fact.h>
 #include <QImage>
 #include <QPainter>
@@ -123,6 +124,16 @@ TileLoader::TileLoader(Fact *parent)
     userAgent = QString("APX-GCS/%1").arg(QCoreApplication::applicationVersion()).toUtf8();
 
     connect(this, &TileLoader::requestCountChanged, this, &TileLoader::updateStatus);
+
+    // keys of the providers are secrets of the application: given in the map settings,
+    // read from the keychain of the system when a map that asks one is chosen
+    auto secrets = AppSecrets::instance();
+    connect(secrets, &AppSecrets::changed, this, &TileLoader::secretChanged);
+    for (const auto &key : TileMaps::keys()) {
+        secrets->declare(key.secret(), key.title, key.descr);
+        secretChanged(key.secret());
+    }
+    loadKey();
 }
 TileLoader::~TileLoader()
 {
@@ -186,8 +197,28 @@ void TileLoader::setMap(QString provider, QString type)
         return;
 
     _map = m;
+    loadKey();
     emit mapChanged();
     updateAreaInfo();
+}
+
+void TileLoader::loadKey()
+{
+    // the key of the map drawn, where it asks one
+    for (const auto &key : TileMaps::keys()) {
+        if (key.name == map().key)
+            AppSecrets::instance()->load(key.secret());
+    }
+}
+
+void TileLoader::secretChanged(QString name)
+{
+    for (const auto &key : TileMaps::keys()) {
+        if (key.secret() != name)
+            continue;
+        setKey(key.name, AppSecrets::instance()->value(name));
+        return;
+    }
 }
 
 void TileLoader::setKey(QString name, QString key)
@@ -478,6 +509,17 @@ void TileLoader::fetch(quint64 key)
     const quint32 tx = x(key);
     const quint32 ty = y(key);
 
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!tmap.key.isEmpty()) {
+        // a key refused is not tried again for every tile
+        const auto &state = _sessions[m];
+        if (now < state.refusedUntil) {
+            const QString reason = state.refused;
+            failFlight(key, reason);
+            return;
+        }
+    }
+
     QString address;
     switch (tmap.kind) {
     case TileMap::Esri:
@@ -495,16 +537,11 @@ void TileLoader::fetch(quint64 key)
         address.replace("{z}", QString::number(z));
         address.replace("{x}", QString::number(tx));
         address.replace("{y}", QString::number(ty));
+        address.replace("{key}", QString::fromLatin1(QUrl::toPercentEncoding(_keys.value(tmap.key))));
         break;
 
     case TileMap::Google: {
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
         auto &session = _sessions[m];
-        if (now < session.refusedUntil) {
-            const QString reason = session.refused;
-            failFlight(key, reason);
-            return;
-        }
         if (session.token.isEmpty() || session.ends - SESSION_MARGIN <= now) {
             // asked once, however many tiles wait for it
             session.waiting.append(key);
@@ -539,8 +576,11 @@ QString TileLoader::refusal(QNetworkReply *reply, const QByteArray &body)
 {
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (status > 0) {
-        // Google says why in its answer
-        auto said = QJsonDocument::fromJson(body).object().value("error").toObject().value("message").toString();
+        // Google and Mapbox say why in the answer
+        const auto answer = QJsonDocument::fromJson(body).object();
+        auto said = answer.value("error").toObject().value("message").toString();
+        if (said.isEmpty())
+            said = answer.value("message").toString();
         if (said.isEmpty())
             said = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
         return QString("%1 %2").arg(status).arg(said).trimmed();
@@ -574,7 +614,7 @@ void TileLoader::fetched()
 
     if (!none && reply->error() != QNetworkReply::NoError) {
         const auto reason = refusal(reply, data);
-        const bool refused = tmap.kind == TileMap::Google
+        const bool refused = !tmap.key.isEmpty()
                              && (status == 400 || status == 401 || status == 403 || status == 429);
         if (refused) {
             // refused by the key or its quota: not asked for every tile waiting
