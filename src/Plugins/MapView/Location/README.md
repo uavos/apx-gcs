@@ -16,12 +16,19 @@ settings (`Preferences` of the Mission Planner): `Tiles provider` and `Map type`
 | `mapbox`      | satellite                            | Mapbox access token   | nothing         |
 | `maptiler`    | satellite, hybrid                    | MapTiler API key      | nothing         |
 | `opentopomap` | topo                                 | no                    | tiles looked at |
-| `custom`      | map                                  | in the address        | as set          |
 
 The default map is `esri` `hybrid`: Esri World Imagery with places and roads named over it.
 
-The `custom` provider is a tile server of your own: `Tiles address` is an XYZ template like
-`https://server/{z}/{x}/{y}.png`, `Attribution` is the credit shown on the map.
+## Providers of other plugins
+
+A plugin may add a provider of its own to the tiles loader (`addProvider`): its maps are
+listed in `Tiles provider` with those above, chosen with no restart and drawn through the
+loader, the tiles are the plugin's to give. Such a plugin may add its own entries to the
+`Tile loader` menu; the visible area of the map is told to it.
+
+Other map plugins of Qt Location (`osm`, `itemsoverlay`) are listed after them. The map is
+created with one such plugin: the application is restarted to apply it. Its map types are those
+the plugin declares, its credit is shown by the plugin itself.
 
 ## API keys
 
@@ -55,9 +62,6 @@ What may be kept is decided by the terms of each provider:
   collecting tiles.
 - Google: nothing. Its terms forbid storing tiles or using them offline.
 - Mapbox, MapTiler: nothing.
-- OpenTopoMap: the tiles looked at are kept and shown with no connection. An area is not
-  downloaded: its makers ask for no mass downloads.
-- Custom: `Storage` says what the terms of your server allow: `none`, `cache` (tiles looked at)
-  or `regions` (those, and `Download visible area`).
+- OpenTopoMap: the tiles looked at are kept and shown with no connection.
 
-`Download visible area` is available for a map kept as `regions` only.
+Tiles are not downloaded by the area: no provider above allows mass downloads.
