@@ -55,32 +55,73 @@ Control {
     // tiles loader: resolves the map settings to a map there is, says its credit
     readonly property var tiles: (apx.tools && apx.tools.location) ? apx.tools.location : null
 
+    // Map plugins of Qt Location other than the tiles loader's own ("default"): "osm",
+    // "itemsoverlay" and third party ones, listed in the settings after the providers of the
+    // tiles loader. Providers that plugins add to the tiles loader are among the loader's own.
+    property var mapPlugins: []
+    // the map plugin the map is created with: it can't be changed while the map is
+    property string mapPluginName: "default"
+    readonly property bool ownMap: mapPluginName === "default"
+    // the map plugin the settings ask for
+    readonly property string mapPluginWanted: {
+        var provider = mapPlugin.prefs.provider.text.trim()
+        return mapPlugins.indexOf(provider) >= 0 ? provider : "default"
+    }
+
+    function pluginMapTypes()
+    {
+        var types = []
+        for(var i in mapView.supportedMapTypes)
+            types.push(mapView.supportedMapTypes[i].description)
+        return types
+    }
+
     // map settings are given to the tiles loader as they are changed
     readonly property string tilesSettings: [
         mapPlugin.prefs.provider.text,
-        mapPlugin.prefs.maptype.text,
-        mapPlugin.prefs.custom.url.text,
-        mapPlugin.prefs.custom.attribution.text,
-        mapPlugin.prefs.custom.keep.text
+        mapPlugin.prefs.maptype.text
     ].join("\n")
     // not from the handler itself: the settings are written there, a binding loop
     onTilesSettingsChanged: Qt.callLater(updateTiles)
 
     function updateTiles()
     {
-        if(!tiles) return
         var prefs = mapPlugin.prefs
-        tiles.setCustomMap(prefs.custom.url.text, prefs.custom.attribution.text, prefs.custom.keep.text)
-        tiles.setMap(prefs.provider.text, prefs.maptype.text)
+        var provider = prefs.provider.text.trim()
+        var foreign = mapPlugins.indexOf(provider) >= 0
+        var i
 
-        // what there is to choose of, and names of before replaced with what they are resolved to
-        prefs.provider.enumStrings = tiles.mapProviders
+        if(tiles && !foreign) tiles.setMap(provider, prefs.maptype.text)
+
+        // what there is to choose of: the providers of the tiles loader, then the other map plugins
+        var providers = []
+        if(tiles) for(i in tiles.mapProviders) providers.push(tiles.mapProviders[i])
+        for(i in mapPlugins) providers.push(mapPlugins[i])
+        prefs.provider.enumStrings = providers
+
+        if(foreign) {
+            // map types of a third party plugin are what its map says, once the map is created with it
+            if(mapPluginName !== provider) return
+            var types = pluginMapTypes()
+            prefs.maptype.enumStrings = types
+            if(types.length > 0 && types.indexOf(prefs.maptype.text) < 0) prefs.maptype.value = types[0]
+            return
+        }
+        if(!tiles) return
+
+        // names of before are replaced with what they are resolved to
         prefs.maptype.enumStrings = tiles.mapTypes
-        if(prefs.provider.text !== tiles.mapProvider) prefs.provider.value = tiles.mapProvider
+        if(provider !== tiles.mapProvider) prefs.provider.value = tiles.mapProvider
         if(prefs.maptype.text !== tiles.mapType) prefs.maptype.value = tiles.mapType
     }
 
-    // report visible map area to the tiles loader (area download)
+    // providers are added to the tiles loader as plugins are loaded
+    Connections {
+        target: tiles
+        function onMapsChanged() { Qt.callLater(updateTiles) }
+    }
+
+    // report visible map area to the tiles loader: it tells the plugins that download an area
     Timer {
         id: areaUpdateTimer
         interval: 300
@@ -120,15 +161,30 @@ Control {
 
             color: "#333"
             // the credit of the tiles loader's map is shown below, another plugin shows its own
-            copyrightsVisible: !tiles
+            copyrightsVisible: !control.ownMap || !tiles
 
             Component.onCompleted: {
                 // assign plugin after map is created
-                // tiles of every provider are drawn by the tiles loader plugin
+
+                // collect available map plugins: ours is "default", the rest are third party
+                var probe = Qt.createQmlObject(`import QtLocation 5.12; Plugin {}`, mapView)
+                var names = []
+                for(var i in probe.availableServiceProviders){
+                    var n = probe.availableServiceProviders[i]
+                    if(n !== "default") names.push(n)
+                }
+                probe.destroy()
+                control.mapPlugins = names
+
+                // tiles are drawn by the tiles loader plugin, or by the map plugin the settings name
+                var provider = mapPlugin.prefs.provider.text.trim()
+                control.mapPluginName = names.indexOf(provider) >= 0 ? provider : "default"
+
                 var plugin = Qt.createQmlObject(`
                     import QtLocation 5.12
                     Plugin {
                         preferred: [
+                            control.mapPluginName,
                             "default",
                             "osm"
                         ]
@@ -141,11 +197,13 @@ Control {
             }
 
             activeMapType: {
-                // the map the settings are resolved to, by its name
-                var v = tiles ? tiles.mapId : ""
+                // ours: the map the settings are resolved to, by its name
+                // third party: the map type of the settings, by its description
+                var own = control.ownMap && tiles
+                var v = own ? tiles.mapId : mapPlugin.prefs.maptype.text
                 for(var i in mapView.supportedMapTypes){
                     var mt=mapView.supportedMapTypes[i]
-                    if(mt.name !== v) continue
+                    if((own ? mt.name : mt.description) !== v) continue
                     return mt
                 }
                 return mapView.supportedMapTypes[0]
@@ -182,8 +240,13 @@ Control {
     Rectangle {
         id: credits
         z: 100
-        readonly property string attribution: tiles ? tiles.mapAttribution : ""
-        readonly property string notice: tiles ? tiles.mapNotice : ""
+        readonly property string attribution: (tiles && ownMap) ? tiles.mapAttribution : ""
+        readonly property string notice: {
+            // the map is drawn by the plugin it was created with
+            if(mapPluginWanted !== mapPluginName)
+                return qsTr("Restart the application to apply the tiles provider")
+            return (tiles && ownMap) ? tiles.mapNotice : ""
+        }
 
         anchors.right: parent.right
         anchors.bottom: parent.bottom

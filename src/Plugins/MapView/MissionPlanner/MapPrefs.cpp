@@ -63,39 +63,6 @@ MapPrefs::MapPrefs(Fact *parent)
         for (const auto &info : secrets->declared(keysPrefix))
             secrets->load(info.name);
     });
-
-    f_custom = new Fact(this,
-                        "custom",
-                        tr("Custom provider"),
-                        tr("Tile server of your own"),
-                        Group,
-                        "server");
-
-    f_custom_url = new Fact(f_custom,
-                            "url",
-                            tr("Tiles address"),
-                            "https://server/{z}/{x}/{y}.png",
-                            Text | PersistentValue,
-                            "link");
-
-    f_custom_attribution = new Fact(f_custom,
-                                    "attribution",
-                                    tr("Attribution"),
-                                    tr("Credit shown on the map"),
-                                    Text | PersistentValue,
-                                    "copyright");
-
-    // by the terms of the server: nothing, tiles looked at, or those and a downloaded area
-    f_custom_keep = new Fact(f_custom,
-                             "keep",
-                             tr("Storage"),
-                             tr("Tiles the server terms allow to keep on disk"),
-                             Enum | PersistentValue,
-                             "database");
-    f_custom_keep->setEnumStrings(QStringList() << "none"
-                                                << "cache"
-                                                << "regions");
-    f_custom_keep->setDefaultValue("none");
 }
 
 void MapPrefs::updateKeys()
