@@ -155,8 +155,6 @@ static QList<TileMap> maps()
          TileKeep::Cache,
          {},
          false},
-        // address, credit and what is kept are the user's, see TileLoader::setCustomMap
-        {TileMaps::custom, "map", "Custom tile server", TileMap::Template, {}, {}, {}, 20, TileKeep::None, {}, false},
     };
 }
 
@@ -178,41 +176,31 @@ const QList<TileKey> &TileMaps::keys()
     return list;
 }
 
-QStringList TileMaps::providers()
+QStringList TileMaps::providers(const QList<TileMap> &maps)
 {
     QStringList st;
-    for (const auto &map : all()) {
+    for (const auto &map : maps) {
         if (!st.contains(map.provider))
             st.append(map.provider);
     }
     return st;
 }
 
-QStringList TileMaps::types(const QString &provider)
+QStringList TileMaps::types(const QList<TileMap> &maps, const QString &provider)
 {
     QStringList st;
-    for (const auto &map : all()) {
+    for (const auto &map : maps) {
         if (map.provider == provider)
             st.append(map.type);
     }
     return st;
 }
 
-int TileMaps::find(const QString &provider, const QString &type)
+int TileMaps::find(const QList<TileMap> &maps, const QString &provider, const QString &type)
 {
-    const auto &list = all();
-    for (int i = 0; i < list.size(); ++i) {
-        if (list.at(i).provider == provider && list.at(i).type == type)
+    for (int i = 0; i < maps.size(); ++i) {
+        if (maps.at(i).provider == provider && maps.at(i).type == type)
             return i;
     }
     return -1;
-}
-
-TileKeep TileMaps::keep(const QString &name)
-{
-    if (name == "cache")
-        return TileKeep::Cache;
-    if (name == "regions")
-        return TileKeep::Regions;
-    return TileKeep::None;
 }

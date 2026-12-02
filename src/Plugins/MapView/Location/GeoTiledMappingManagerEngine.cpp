@@ -80,20 +80,15 @@ GeoTiledMappingManagerEngine::GeoTiledMappingManagerEngine(const QVariantMap &pa
     setTileSize(QSize(256, 256));
     setCacheHint(QAbstractGeoTileCache::MemoryCache);
 
-    // every map of the table, a tile's map id is its index there
-    const QByteArray pname("default");
-    QList<QGeoMapType> mapTypes;
-    const auto &maps = TileMaps::all();
-    for (int i = 0; i < maps.size(); ++i) {
-        const auto &map = maps.at(i);
-        mapTypes << QGeoMapType(mapStyle(map), map.id(), map.title, false, map.night, i, pname, cameraCaps);
-    }
-    setSupportedMapTypes(mapTypes);
-
     setTileFetcher(new GeoTileFetcher(this));
 
-    // tiles drawn are asked anew when their source is another: a key given, an address changed
+    updateMapTypes();
+
     if (auto loader = TileLoader::instance()) {
+        // maps of other plugins are added as the plugins are loaded
+        connect(loader, &TileLoader::mapsChanged, this, &GeoTiledMappingManagerEngine::updateMapTypes);
+
+        // tiles drawn are asked anew when their source is another: a key given
         connect(loader, &TileLoader::tilesChanged, this, [this]() {
             setTileVersion(tileVersion() + 1);
         });
@@ -104,6 +99,21 @@ GeoTiledMappingManagerEngine::GeoTiledMappingManagerEngine(const QVariantMap &pa
 }
 
 GeoTiledMappingManagerEngine::~GeoTiledMappingManagerEngine() {}
+
+void GeoTiledMappingManagerEngine::updateMapTypes()
+{
+    // every map of the loader, a tile's map id is its index there
+    const auto loader = TileLoader::instance();
+    const auto &maps = loader ? loader->maps() : TileMaps::all();
+    const auto cameraCaps = cameraCapabilities();
+    const QByteArray pname("default");
+    QList<QGeoMapType> mapTypes;
+    for (int i = 0; i < maps.size(); ++i) {
+        const auto &map = maps.at(i);
+        mapTypes << QGeoMapType(mapStyle(map), map.id(), map.title, false, map.night, i, pname, cameraCaps);
+    }
+    setSupportedMapTypes(mapTypes);
+}
 
 QGeoMap *GeoTiledMappingManagerEngine::createMap()
 {

@@ -26,10 +26,7 @@
 #include <QImage>
 #include <QPainter>
 #include <QtConcurrent>
-#include <QtMath>
 
-#define TILE_DOWNLOAD_MAX 20000     // max tiles per area download request
-#define TILE_DOWNLOAD_PARALLEL 4    // concurrent downloads
 #define TILE_DOWNLOAD_TIMEOUT 15000 // [ms] transfer timeout for a tile request
 
 #define TILE_SIZE 256
@@ -67,51 +64,6 @@ TileLoader::TileLoader(Fact *parent)
                          Bool | PersistentValue,
                          "wifi-off");
 
-    f_area = new Fact(this,
-                      "area",
-                      tr("Download visible area"),
-                      tr("Cache map tiles of the visible area"),
-                      Group,
-                      "map-outline");
-
-    f_zoom = new Fact(f_area,
-                      "zoom",
-                      tr("Max zoom"),
-                      tr("Max zoom level to download"),
-                      Int | PersistentValue,
-                      "magnify-plus-outline");
-    f_zoom->setMin(2);
-    f_zoom->setMax(20);
-    f_zoom->setDefaultValue(18);
-    connect(f_zoom, &Fact::valueChanged, this, &TileLoader::updateAreaInfo);
-
-    f_cache = new Fact(f_area,
-                       "cache",
-                       tr("Cache size"),
-                       tr("Cached map tiles on disk"),
-                       NoFlags,
-                       "database");
-    connect(f_area, &Fact::triggered, this, &TileLoader::updateCacheInfo);
-    connect(&_cacheInfoWatcher, &QFutureWatcherBase::finished, this, &TileLoader::cacheInfoReady);
-    connect(&_areaInfoWatcher, &QFutureWatcherBase::finished, this, &TileLoader::areaInfoReady);
-
-    f_download = new Fact(f_area,
-                          "download",
-                          tr("Download"),
-                          tr("Download tiles of the visible area"),
-                          Action | Apply,
-                          "download");
-    f_download->setOption(ShowDisabled); // keep the status text visible when disabled
-    connect(f_download, &Fact::triggered, this, &TileLoader::downloadArea);
-
-    f_stop = new Fact(f_area, "stop", tr("Stop"), tr("Stop area download"), Action | Stop, "stop");
-    f_stop->setVisible(false);
-    connect(f_stop, &Fact::triggered, this, &TileLoader::areaStop);
-
-    // no downloads in offline mode
-    connect(f_offline, &Fact::valueChanged, this, &TileLoader::updateAreaInfo);
-    f_download->setEnabled(false);
-
     // tiles not drawn while offline are asked when online again
     connect(f_offline, &Fact::valueChanged, this, [this]() {
         if (!f_offline->value().toBool())
@@ -138,30 +90,11 @@ TileLoader::TileLoader(Fact *parent)
 TileLoader::~TileLoader()
 {
     _instance = nullptr;
-    _areaQueue.clear();
-    _areaActive.clear();
     abort();
-    _areaInfoWatcher.waitForFinished();
-    _cacheInfoWatcher.waitForFinished();
 }
 
 void TileLoader::updateStatus()
 {
-    if (_areaTotal > 0) {
-        // area download progress: on the loader page, on the area page and on the stop button
-        const int percent = qMax(1, _areaDone * 100 / _areaTotal);
-        const auto status = QString("%1/%2").arg(_areaDone).arg(_areaTotal);
-        setValue(status);
-        setProgress(percent);
-        f_area->setValue(status);
-        f_area->setProgress(percent);
-        f_stop->setTitle(QString("%1 %2 (%3%)").arg(tr("Stop")).arg(status).arg(percent));
-        return;
-    }
-    f_area->setValue(QVariant());
-    f_area->setProgress(-1);
-    f_stop->setTitle(tr("Stop"));
-
     int cnt = requestCount();
     setValue(cnt > 0 ? QString::number(cnt) : "");
     setProgress(cnt > 0 ? 0 : -1);
@@ -175,11 +108,11 @@ void TileLoader::setMap(QString provider, QString type)
     type = type.trimmed().toLower();
 
     // names of before, "default" and "hybrid map", are resolved to what there is
-    const auto providers = TileMaps::providers();
+    const auto providers = mapProviders();
     if (!providers.contains(provider))
         provider = providers.first();
 
-    int m = TileMaps::find(provider, type);
+    int m = TileMaps::find(_maps, provider, type);
     if (m < 0) {
         for (int i = 0; i < _maps.size(); ++i) {
             const auto &tmap = _maps.at(i);
@@ -199,7 +132,59 @@ void TileLoader::setMap(QString provider, QString type)
     _map = m;
     loadKey();
     emit mapChanged();
-    updateAreaInfo();
+}
+
+bool TileLoader::addProvider(QObject *source, QString provider, QVariantList maps)
+{
+    provider = provider.trimmed().toLower();
+    if (!source || provider.isEmpty() || maps.isEmpty())
+        return false;
+    if (mapProviders().contains(provider)) {
+        apxConsoleW() << tr("Map provider exists already").append(':') << provider;
+        return false;
+    }
+    if ((_maps.size() + maps.size()) * TILE_LAYERS_MAX > 256)
+        return false;
+
+    // its answers: a plugin that has no such signals gives no tiles
+    if (!connect(source,
+                 SIGNAL(tileLoaded(quint64, QByteArray)),
+                 this,
+                 SLOT(externalLoaded(quint64, QByteArray)))
+        || !connect(source,
+                    SIGNAL(tileError(quint64, QString)),
+                    this,
+                    SLOT(externalError(quint64, QString)))
+        || source->metaObject()->indexOfMethod("requestTile(quint64,QString,int,int,int)") < 0) {
+        disconnect(source, nullptr, this, nullptr);
+        apxConsoleW() << tr("Map provider gives no tiles").append(':') << provider;
+        return false;
+    }
+
+    for (const auto &i : std::as_const(maps)) {
+        const auto v = i.toMap();
+        TileMap tmap;
+        tmap.provider = provider;
+        tmap.type = v.value("type").toString().trimmed().toLower();
+        if (tmap.type.isEmpty() || TileMaps::find(_maps, provider, tmap.type) >= 0)
+            continue;
+        tmap.title = v.value("title", tmap.type).toString();
+        tmap.kind = TileMap::External;
+        tmap.attribution = v.value("attribution").toString();
+        tmap.maxZoom = v.value("maxZoom", 20).toInt();
+        tmap.keep = TileKeep::None; // kept by the plugin, as it sees fit
+        tmap.night = false;
+        tmap.owner = source;
+        _maps.append(tmap);
+    }
+    apxConsole() << tr("Map provider added").append(':') << provider;
+    emit mapsChanged();
+    return true;
+}
+
+void TileLoader::setVisibleArea(double latN, double lonW, double latS, double lonE, int zoom)
+{
+    emit visibleAreaChanged(latN, lonW, latS, lonE, zoom);
 }
 
 void TileLoader::loadKey()
@@ -242,35 +227,6 @@ void TileLoader::setKey(QString name, QString key)
     }
     reset();
     emit mapChanged();
-    updateAreaInfo();
-}
-
-void TileLoader::setCustomMap(QString address, QString attribution, QString keep)
-{
-    const int m = TileMaps::find(TileMaps::custom, "map");
-    if (m < 0)
-        return;
-
-    address = address.trimmed();
-    attribution = attribution.trimmed();
-    const auto k = TileMaps::keep(keep.trimmed().toLower());
-
-    auto &tmap = _maps[m];
-    const bool moved = tmap.source != address;
-    if (!moved && tmap.attribution == attribution && tmap.keep == k)
-        return;
-
-    tmap.source = address;
-    tmap.attribution = attribution;
-    tmap.keep = k;
-
-    if (moved) {
-        // tiles of the address before are not this one's
-        _down.remove(m);
-        reset();
-    }
-    emit mapChanged();
-    updateAreaInfo();
 }
 
 QString TileLoader::mapNotice() const
@@ -286,27 +242,14 @@ QString TileLoader::locked(const TileMap &map) const
 {
     if (!map.key.isEmpty() && _keys.value(map.key).isEmpty())
         return tr("API key is not set").append(": ") + map.key;
-
-    if (map.kind == TileMap::Template) {
-        const auto &s = map.source;
-        const bool http = s.startsWith("http://", Qt::CaseInsensitive)
-                          || s.startsWith("https://", Qt::CaseInsensitive);
-        if (!http || !s.contains("{z}") || !s.contains("{x}") || !s.contains("{y}"))
-            return tr("Tiles address is not set");
-    }
+    if (map.kind == TileMap::External && !map.owner)
+        return tr("Map provider plugin is not loaded").append(": ") + map.provider;
     return {};
 }
 
 QString TileLoader::mapPath(int map) const
 {
-    const auto &tmap = _maps.at(map);
-    QString name = tmap.id();
-    if (tmap.provider == TileMaps::custom) {
-        // tiles of another address are another map's
-        const auto hash = QCryptographicHash::hash(tmap.source.toUtf8(), QCryptographicHash::Md5);
-        name += '-' + QString::fromLatin1(hash.toHex().left(8));
-    }
-    return cachePath() + '/' + name;
+    return cachePath() + '/' + _maps.at(map).id();
 }
 
 void TileLoader::sourceDown(int map, const QString &reason, bool refused)
@@ -450,7 +393,9 @@ void TileLoader::request(quint64 uid)
     }
     const auto &tmap = _maps.at(m);
 
-    const auto reason = f_offline->value().toBool() ? tr("Offline mode") : locked(tmap);
+    // a plugin is asked offline too: it may keep tiles of its own
+    const bool offline = f_offline->value().toBool() && tmap.kind != TileMap::External;
+    const auto reason = offline ? tr("Offline mode") : locked(tmap);
     if (!reason.isEmpty()) {
         failed(uid, reason);
         return;
@@ -522,6 +467,18 @@ void TileLoader::fetch(quint64 key)
 
     QString address;
     switch (tmap.kind) {
+    case TileMap::External:
+        // the plugin answers with externalLoaded() or externalError(), never from within the call
+        QMetaObject::invokeMethod(tmap.owner,
+                                  "requestTile",
+                                  Qt::QueuedConnection,
+                                  Q_ARG(quint64, key),
+                                  Q_ARG(QString, tmap.type),
+                                  Q_ARG(int, z),
+                                  Q_ARG(int, int(tx)),
+                                  Q_ARG(int, int(ty)));
+        return;
+
     case TileMap::Esri:
         // row before column
         address = QString("%1/%2/MapServer/tile/%3/%4/%5")
@@ -649,6 +606,42 @@ void TileLoader::fetched()
         landed(uid, layer, data);
 }
 
+void TileLoader::externalLoaded(quint64 key, QByteArray data)
+{
+    if (!_flights.contains(key))
+        return;
+    const int m = layerMap(key);
+    if (m >= _maps.size() || _maps.at(m).kind != TileMap::External || _maps.at(m).owner != sender())
+        return;
+
+    if (!data.isEmpty() && !isImage(data)) {
+        const auto reason = tr("Not an image");
+        sourceDown(m, reason);
+        failFlight(key, reason);
+        return;
+    }
+
+    sourceUp(m);
+    _fetched.insert(key, new QByteArray(data), qMax(1, int(data.size() / 1024)));
+
+    const int layer = layerIndex(key);
+    const auto tiles = _flights.take(key);
+    for (auto uid : tiles)
+        landed(uid, layer, data);
+}
+
+void TileLoader::externalError(quint64 key, QString reason)
+{
+    if (!_flights.contains(key))
+        return;
+    const int m = layerMap(key);
+    if (m >= _maps.size() || _maps.at(m).kind != TileMap::External || _maps.at(m).owner != sender())
+        return;
+
+    sourceDown(m, reason);
+    failFlight(key, reason);
+}
+
 void TileLoader::landed(quint64 uid, int layer, const QByteArray &data)
 {
     const auto job = _jobs.find(uid);
@@ -751,8 +744,6 @@ void TileLoader::done(quint64 uid, const QByteArray &data)
     const int m = type(uid);
     if (m < _maps.size() && _maps.at(m).keeps())
         saveTile(uid, data);
-
-    areaFinished(uid);
 }
 
 void TileLoader::fail(quint64 uid, const QString &reason)
@@ -766,7 +757,6 @@ void TileLoader::fail(quint64 uid, const QString &reason)
 void TileLoader::failed(quint64 uid, const QString &reason)
 {
     emit tileError(uid, reason);
-    areaError(uid);
 }
 
 void TileLoader::failFlight(quint64 key, const QString &reason)
@@ -892,318 +882,4 @@ void TileLoader::sessionRefused(int map, const QString &reason)
     sourceDown(map, reason, true);
     for (auto key : std::as_const(waiting))
         failFlight(key, reason);
-}
-
-// area download
-
-int TileLoader::tileX(double lon, int zoom)
-{
-    const double n = 1 << zoom;
-    int x = static_cast<int>(std::floor((lon + 180.0) / 360.0 * n));
-    return std::clamp(x, 0, static_cast<int>(n) - 1);
-}
-int TileLoader::tileY(double lat, int zoom)
-{
-    const double n = 1 << zoom;
-    lat = std::clamp(lat, -85.0511, 85.0511);
-    const double latRad = qDegreesToRadians(lat);
-    int y = static_cast<int>(
-        std::floor((1.0 - std::log(std::tan(latRad) + 1.0 / std::cos(latRad)) / M_PI) / 2.0 * n));
-    return std::clamp(y, 0, static_cast<int>(n) - 1);
-}
-
-void TileLoader::setVisibleArea(double latN, double lonW, double latS, double lonE, int zoom)
-{
-    _visLatN = latN;
-    _visLonW = lonW;
-    _visLatS = latS;
-    _visLonE = lonE;
-    _visZoom = zoom;
-    updateAreaInfo();
-}
-
-TileLoader::TileArea TileLoader::currentArea() const
-{
-    TileArea area;
-    area.latN = _visLatN;
-    area.lonW = _visLonW;
-    area.latS = _visLatS;
-    area.lonE = _visLonE;
-    area.zoomTo = std::clamp(f_zoom->value().toInt(), 2, qMin(20, map().maxZoom));
-    area.zoomFrom = std::clamp(_visZoom, 2, area.zoomTo);
-    area.map = _map;
-    return area;
-}
-
-QList<QPair<int, int>> TileLoader::tileColumns(double lonW, double lonE, int zoom)
-{
-    const int x1 = tileX(lonW, zoom);
-    const int x2 = tileX(lonE, zoom);
-    if (x1 <= x2)
-        return {{x1, x2}};
-    // the area crosses the antimeridian: west part to the last column, then from column zero
-    return {{x1, (1 << zoom) - 1}, {0, x2}};
-}
-
-qint64 TileLoader::areaTilesCount(const TileArea &area)
-{
-    qint64 cnt = 0;
-    for (int zoom = area.zoomFrom; zoom <= area.zoomTo; ++zoom) {
-        const int y1 = tileY(area.latN, zoom);
-        const int y2 = tileY(area.latS, zoom);
-        const qint64 rows = std::abs(y2 - y1) + 1;
-        for (const auto &c : tileColumns(area.lonW, area.lonE, zoom))
-            cnt += rows * (c.second - c.first + 1);
-        if (cnt > TILE_DOWNLOAD_MAX * 100)
-            break;
-    }
-    return std::min<qint64>(cnt, TILE_DOWNLOAD_MAX * 100);
-}
-
-QList<quint64> TileLoader::areaTiles(const TileArea &area, int max)
-{
-    // tiles of the area in zoom order, up to max+1 items
-    QList<quint64> list;
-    for (int zoom = area.zoomFrom; zoom <= area.zoomTo; ++zoom) {
-        int y1 = tileY(area.latN, zoom), y2 = tileY(area.latS, zoom);
-        if (y1 > y2)
-            std::swap(y1, y2);
-        for (const auto &c : tileColumns(area.lonW, area.lonE, zoom)) {
-            for (int x = c.first; x <= c.second; ++x) {
-                for (int y = y1; y <= y2; ++y) {
-                    list.append(uid(area.map, zoom, x, y));
-                    if (list.size() > max)
-                        return list;
-                }
-            }
-        }
-    }
-    return list;
-}
-
-int TileLoader::areaMissingCount(TileArea area, QString path)
-{
-    // tiles of the area not found in the cache
-    int cnt = 0;
-    for (auto uid : areaTiles(area, TILE_DOWNLOAD_MAX)) {
-        if (!QFile::exists(tilePath(path, uid)))
-            cnt++;
-    }
-    return cnt;
-}
-
-void TileLoader::updateAreaInfo()
-{
-    if (_visZoom <= 0) {
-        f_download->setTitle(tr("Download"));
-        f_download->setEnabled(false);
-        return;
-    }
-
-    if (!areaAllowed()) {
-        // by the provider's terms: only a map that says so is downloaded by the area
-        auto reason = locked(map());
-        if (reason.isEmpty())
-            reason = tr("Map provider does not allow tiles download");
-        f_download->setTitle(tr("Download"));
-        f_download->setDescr(reason + ": " + mapId());
-        f_download->setEnabled(false);
-        return;
-    }
-
-    const auto area = currentArea();
-    const auto cnt = areaTilesCount(area);
-    const bool offline = f_offline->value().toBool();
-
-    f_download->setDescr(tr("Download tiles of the visible area")
-                         + QString(" z%1-%2, %3").arg(area.zoomFrom).arg(area.zoomTo).arg(mapId()));
-
-    if (cnt > TILE_DOWNLOAD_MAX) {
-        f_download->setTitle(QString("%1 %2").arg(tr("Too many tiles")).arg(cnt));
-        f_download->setEnabled(false);
-        return;
-    }
-
-    // total count is shown immediately, missing tiles are counted in a worker thread
-    f_download->setTitle(QString("%1 %2 (~%3 MB)").arg(tr("Download")).arg(cnt).arg(cnt * 20 / 1024));
-    f_download->setEnabled(!offline);
-
-    if (_areaInfoWatcher.isRunning()) {
-        _areaInfoDirty = true; // restart when finished
-        return;
-    }
-    _areaInfoDirty = false;
-    _areaInfoWatcher.setFuture(
-        QtConcurrent::run(&TileLoader::areaMissingCount, area, mapPath(area.map)));
-}
-
-void TileLoader::areaInfoReady()
-{
-    if (_areaInfoDirty) {
-        // area changed while counting
-        updateAreaInfo();
-        return;
-    }
-    if (_visZoom <= 0 || !areaAllowed())
-        return;
-
-    const auto area = currentArea();
-    const auto cnt = areaTilesCount(area);
-    if (cnt > TILE_DOWNLOAD_MAX)
-        return;
-
-    const int missing = _areaInfoWatcher.result();
-    if (missing == 0) {
-        f_download->setTitle(QString("%1 %2").arg(tr("Cached")).arg(cnt));
-        f_download->setEnabled(false);
-        return;
-    }
-    // missing/total and estimated size (~20 KB per tile)
-    f_download->setTitle(
-        QString("%1 %2/%3 (~%4 MB)").arg(tr("Download")).arg(missing).arg(cnt).arg(missing * 20 / 1024));
-    f_download->setEnabled(!f_offline->value().toBool());
-}
-
-void TileLoader::downloadArea()
-{
-    if (f_offline->value().toBool()) {
-        apxMsgW() << tr("Offline mode, tiles download disabled");
-        return;
-    }
-    if (!_areaQueue.isEmpty() || !_areaActive.isEmpty()) {
-        apxMsgW() << tr("Map download in progress");
-        return;
-    }
-    if (_visZoom <= 0) {
-        apxMsgW() << tr("Map area is not visible");
-        return;
-    }
-    if (!areaAllowed()) {
-        apxMsgW() << tr("Map provider does not allow tiles download").append(": ") << mapId();
-        return;
-    }
-
-    const auto area = currentArea();
-    const auto queue = areaTiles(area, TILE_DOWNLOAD_MAX);
-    if (queue.size() > TILE_DOWNLOAD_MAX) {
-        apxMsgW() << tr("Too many tiles to download, reduce the area or max zoom");
-        return;
-    }
-    if (queue.isEmpty())
-        return;
-
-    _areaQueue = queue;
-    _areaRetried.clear();
-    _areaTotal = queue.size();
-    _areaDone = 0;
-    apxMsg() << tr("Downloading map tiles").append(':') << _areaTotal
-             << QString("(z%1-%2)").arg(area.zoomFrom).arg(area.zoomTo);
-    areaNext();
-}
-
-void TileLoader::areaNext()
-{
-    if (!_areaQueue.isEmpty()) {
-        // tiles can't be asked any more: not tried one by one
-        const int m = type(_areaQueue.first());
-        const bool allowed = m < _maps.size() && _maps.at(m).keep == TileKeep::Regions
-                             && locked(_maps.at(m)).isEmpty();
-        if (!allowed || f_offline->value().toBool()) {
-            apxMsgW() << tr("Map tiles download stopped");
-            areaStop();
-            return;
-        }
-    }
-
-    while (_areaActive.size() < TILE_DOWNLOAD_PARALLEL && !_areaQueue.isEmpty()) {
-        auto uid = _areaQueue.takeFirst();
-        if (readTile(uid, nullptr)) {
-            _areaDone++; // already cached
-            continue;
-        }
-        _areaActive.insert(uid);
-        request(uid);
-    }
-    updateAreaStatus();
-}
-
-void TileLoader::areaFinished(quint64 uid)
-{
-    if (!_areaActive.remove(uid))
-        return;
-    _areaDone++;
-    areaNext();
-}
-
-void TileLoader::areaError(quint64 uid)
-{
-    if (!_areaActive.remove(uid))
-        return;
-    if (_areaRetried.contains(uid)) {
-        _areaDone++; // give up
-    } else {
-        _areaRetried.insert(uid);
-        _areaQueue.append(uid); // retry later
-    }
-    areaNext();
-}
-
-void TileLoader::updateAreaStatus()
-{
-    const bool active = !(_areaQueue.isEmpty() && _areaActive.isEmpty());
-
-    if (!active && _areaTotal > 0) {
-        apxMsg() << tr("Map tiles download finished").append(':') << _areaDone;
-        _areaTotal = 0;
-        updateCacheInfo();
-        updateAreaInfo();
-    }
-
-    // menu: show stop instead of download, lock settings while downloading
-    f_download->setVisible(!active);
-    f_stop->setVisible(active);
-    f_offline->setEnabled(!active);
-    f_zoom->setEnabled(!active);
-
-    updateStatus(); // progress bar and counter
-}
-
-void TileLoader::areaStop()
-{
-    _areaQueue.clear();
-    _areaActive.clear();
-    _areaRetried.clear();
-    _areaTotal = 0;
-    updateAreaStatus();
-}
-
-// cache on disk
-
-void TileLoader::updateCacheInfo()
-{
-    if (_cacheInfoWatcher.isRunning()) {
-        _cacheInfoDirty = true; // restart when finished
-        return;
-    }
-    _cacheInfoDirty = false;
-    const auto path = cachePath();
-    _cacheInfoWatcher.setFuture(QtConcurrent::run([path]() {
-        quint64 size = 0;
-        uint cnt = 0;
-        QDirIterator it(path, QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            it.next();
-            size += it.fileInfo().size();
-            cnt++;
-        }
-        return QPair<quint64, uint>(size, cnt);
-    }));
-}
-
-void TileLoader::cacheInfoReady()
-{
-    const auto r = _cacheInfoWatcher.result();
-    f_cache->setValue(QString("%1 (%2 MB)").arg(r.second).arg(r.first / (1024 * 1024)));
-    if (_cacheInfoDirty)
-        updateCacheInfo();
 }

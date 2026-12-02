@@ -24,11 +24,10 @@
 #include <QtCore>
 
 // What of a map's tiles may stay on disk, by its provider's terms:
-// nothing, the tiles looked at, or those and an area downloaded whole
+// nothing, or the tiles looked at
 enum class TileKeep {
     None,
     Cache,
-    Regions,
 };
 
 struct TileMap
@@ -37,6 +36,7 @@ struct TileMap
         Esri,     // source is a service of Esri's public tile server
         Google,   // source is a map type of the Google Map Tiles API
         Template, // source is a tiles address with {z}, {x} and {y} in it, {key} where it asks one
+        External, // tiles are given by the plugin that added the map, see TileLoader::addProvider
     };
 
     QString provider; // name in the map settings
@@ -50,6 +50,7 @@ struct TileMap
     TileKeep keep;
     QString key; // name of the key the provider asks, empty when it asks none
     bool night;
+    QPointer<QObject> owner{}; // External: the object of the plugin that gives the tiles
 
     QString id() const { return provider + '-' + type; }
     int layers() const { return kind == Esri ? 1 + over.size() : 1; }
@@ -69,21 +70,16 @@ struct TileKey
 
 namespace TileMaps {
 
-// every map there is, a tile's map is its index here
+// maps the loader comes with; other plugins add theirs, see TileLoader::addProvider
 const QList<TileMap> &all();
 
-QStringList providers();
-QStringList types(const QString &provider);
+QStringList providers(const QList<TileMap> &maps);
+QStringList types(const QList<TileMap> &maps, const QString &provider);
 
 // index of the map, -1 when there is none
-int find(const QString &provider, const QString &type);
+int find(const QList<TileMap> &maps, const QString &provider, const QString &type);
 
 // keys the maps ask, one for all the maps of a provider
 const QList<TileKey> &keys();
-
-// provider with an address of the user's own
-constexpr const char *custom = "custom";
-
-TileKeep keep(const QString &name);
 
 } // namespace TileMaps

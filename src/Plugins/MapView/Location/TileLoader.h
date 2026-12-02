@@ -21,7 +21,6 @@
  */
 #pragma once
 
-#include <QFutureWatcher>
 #include <QtCore>
 #include <QtNetwork>
 
@@ -37,7 +36,7 @@ class TileLoader : public Fact
     Q_PROPERTY(int requestCount READ requestCount NOTIFY requestCountChanged)
 
     // the map drawn, as the map settings are resolved
-    Q_PROPERTY(QStringList mapProviders READ mapProviders CONSTANT)
+    Q_PROPERTY(QStringList mapProviders READ mapProviders NOTIFY mapsChanged)
     Q_PROPERTY(QString mapProvider READ mapProvider NOTIFY mapChanged)
     Q_PROPERTY(QStringList mapTypes READ mapTypes NOTIFY mapChanged)
     Q_PROPERTY(QString mapType READ mapType NOTIFY mapChanged)
@@ -54,24 +53,30 @@ public:
 
     Fact *f_offline;
 
-    // download visible area to cache
-    Fact *f_area; // group, value is the estimated tiles count
-    Fact *f_zoom;
-    Fact *f_cache;
-    Fact *f_download;
-    Fact *f_stop;
-
     // map settings, set by the map view
     // names not known are resolved to what there is: the first provider, its first type
     Q_INVOKABLE void setMap(QString provider, QString type);
-    Q_INVOKABLE void setCustomMap(QString address, QString attribution, QString keep);
 
-    // visible map area, reported by the map view
+    // A provider of another plugin. Its maps are listed with ours, chosen in the same map
+    // settings and drawn through this loader; the tiles are the plugin's to give.
+    // source is asked with its slot
+    //   requestTile(quint64 id, QString type, int zoom, int x, int y)
+    // and answers with its signals
+    //   tileLoaded(quint64 id, QByteArray data)   - an image, or empty where there is no tile
+    //   tileError(quint64 id, QString reason)
+    // maps is a list of {type, title, attribution, maxZoom}.
+    // The plugin may add facts of its own to this menu, the loader is their parent.
+    Q_INVOKABLE bool addProvider(QObject *source, QString provider, QVariantList maps);
+
+    // visible map area, reported by the map view and told to the plugins: visibleAreaChanged()
     Q_INVOKABLE void setVisibleArea(double latN, double lonW, double latS, double lonE, int zoom);
 
-    QStringList mapProviders() const { return TileMaps::providers(); }
+    // every map there is: the loader's own, then those of other plugins. A tile's map is its index
+    const QList<TileMap> &maps() const { return _maps; }
+
+    QStringList mapProviders() const { return TileMaps::providers(_maps); }
     QString mapProvider() const { return map().provider; }
-    QStringList mapTypes() const { return TileMaps::types(map().provider); }
+    QStringList mapTypes() const { return TileMaps::types(_maps, map().provider); }
     QString mapType() const { return map().type; }
     QString mapId() const { return map().id(); }
     QString mapAttribution() const { return map().attribution; }
@@ -98,8 +103,6 @@ public:
     {
         return QStringList({mapPath, QString::number(level(uid)), basename(uid)}).join('/');
     }
-    static int tileX(double lon, int zoom);
-    static int tileY(double lat, int zoom);
 
 protected:
     void updateStatus();
@@ -107,7 +110,7 @@ protected:
 private:
     static TileLoader *_instance;
 
-    // maps: the table, with the custom map as the settings say it
+    // maps: the table, then the maps other plugins added
     QList<TileMap> _maps;
     int _map{};
     // keys of the providers: secrets of the application, as they are known
@@ -208,58 +211,15 @@ private:
     bool readTile(quint64 uid, QByteArray *data);
     void saveTile(quint64 uid, const QByteArray &data);
 
-    // visible area
-    double _visLatN{}, _visLonW{}, _visLatS{}, _visLonE{};
-    int _visZoom{};
-
-    struct TileArea
-    {
-        double latN, lonW, latS, lonE;
-        int zoomFrom, zoomTo;
-        int map;
-    };
-    TileArea currentArea() const;
-    // an area is downloaded of a map whose provider allows it only
-    bool areaAllowed() const { return map().keep == TileKeep::Regions && locked(map()).isEmpty(); }
-
-    // tile columns [x1..x2] of the area at zoom level, two ranges when crossing the antimeridian
-    static QList<QPair<int, int>> tileColumns(double lonW, double lonE, int zoom);
-    static qint64 areaTilesCount(const TileArea &area);
-    static QList<quint64> areaTiles(const TileArea &area, int max);
-    // runs in a worker thread, filesystem only
-    static int areaMissingCount(TileArea area, QString path);
-
-    // tiles count on the download button, missing tiles are counted in a worker thread
-    QFutureWatcher<int> _areaInfoWatcher;
-    bool _areaInfoDirty{};
-    void updateAreaInfo();
-    void areaInfoReady();
-
-    // cache statistics, computed in a worker thread
-    QFutureWatcher<QPair<quint64, uint>> _cacheInfoWatcher;
-    bool _cacheInfoDirty{};
-    void cacheInfoReady();
-
-    // area download queue
-    QList<quint64> _areaQueue;
-    QSet<quint64> _areaActive;
-    QSet<quint64> _areaRetried;
-    int _areaTotal{};
-    int _areaDone{};
-    void areaNext();
-    void areaFinished(quint64 uid);
-    void areaError(quint64 uid);
-    void updateAreaStatus();
-
 private slots:
     void secretChanged(QString name);
 
+    // answers of a plugin that gives the tiles of its maps
+    void externalLoaded(quint64 key, QByteArray data);
+    void externalError(quint64 key, QString reason);
+
     void fetched();
     void sessionReply();
-
-    void downloadArea();
-    void areaStop();
-    void updateCacheInfo();
 
 public slots:
     void loadTile(quint64 uid);
@@ -273,6 +233,8 @@ signals:
     void requestCountChanged();
 
     void mapChanged();
+    void mapsChanged();
+    void visibleAreaChanged(double latN, double lonW, double latS, double lonE, int zoom);
     // tiles drawn are no longer what their source gives: to be asked anew
     void tilesChanged();
 };
