@@ -93,6 +93,10 @@ class NavaiOverlay : public Fact
     Q_PROPERTY(int tileCount READ tileCount NOTIFY heatmapChanged)
     Q_PROPERTY(int scoredTileCount READ scoredTileCount NOTIFY heatmapChanged)
     Q_PROPERTY(Fact *enableFact READ enableFact CONSTANT)
+    Q_PROPERTY(Fact *heatmapShowFact READ heatmapShowFact CONSTANT)
+    Q_PROPERTY(Fact *heatmapOpacityFact READ heatmapOpacityFact CONSTANT)
+    Q_PROPERTY(Fact *heatmapZoomFact READ heatmapZoomFact CONSTANT)
+    Q_PROPERTY(Fact *opticalTrackFact READ opticalTrackFact CONSTANT)
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)
     Q_PROPERTY(bool udpReady READ udpReady NOTIFY udpReadyChanged)
     Q_PROPERTY(quint16 udpPort READ udpPort CONSTANT)
@@ -116,6 +120,14 @@ public:
     {
         return f_enabled;
     }
+
+    // The tile grid with the DINO scores: shown or not, its opacity in
+    // percent and the map zoom it appears from.
+    Fact *heatmapShowFact() const { return f_heatmapShow; }
+    Fact *heatmapOpacityFact() const { return f_heatmapOpacity; }
+    Fact *heatmapZoomFact() const { return f_heatmapZoom; }
+    // Show the optical flow track on the map.
+    Fact *opticalTrackFact() const { return f_opticalTrack; }
 
     bool active() const
     {
@@ -198,6 +210,11 @@ private:
     QVariantList parseTrajectory(const QJsonArray &trajectory) const;
 
     Fact *f_enabled = nullptr;
+    Fact *f_heatmap = nullptr;
+    Fact *f_heatmapShow = nullptr;
+    Fact *f_heatmapOpacity = nullptr;
+    Fact *f_heatmapZoom = nullptr;
+    Fact *f_opticalTrack = nullptr;
     NavaiMapPlan *f_plan = nullptr;
 
     // est.cam.lat/lon of the current unit: the position NAVAI recognized

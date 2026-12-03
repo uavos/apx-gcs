@@ -20,14 +20,15 @@ AppPlugin {
             property real trajectoryLineWidth: 1
             property real trajectoryEndpointDiameter: 5
             property real opticalLineWidth: 3
-            // 250 m cells are readable from roughly 5 km map scale, but are
-            // completely hidden when zooming out farther.
-            property real tileGridMinZoom: 8
+            // The tile grid shows from this zoom (Tools > Navai > DINO heatmap).
+            property real tileGridMinZoom: navaiAvailable ? navai.heatmapZoomFact.value : 8
 
             property bool navaiAvailable: navai !== null && navai !== undefined
             property bool navaiActive: navaiAvailable && navai.active
             property bool navaiUdpReady: navaiAvailable && navai.udpReady
             property bool navaiHasGrid: navaiAvailable && navai.tileCount > 0
+            property bool navaiHeatmapShown: navaiAvailable && navai.heatmapShowFact.value
+            property bool navaiOpticalTrackShown: navaiAvailable && navai.opticalTrackFact.value
 
             anchors.fill: parent
             visible: navaiAvailable && navaiActive
@@ -145,7 +146,7 @@ AppPlugin {
                 id: heatmap
                 anchors.fill: parent
                 visible: navaiLayer.navaiActive && navaiLayer.navaiUdpReady &&
-                         navaiLayer.navaiHasGrid &&
+                         navaiLayer.navaiHasGrid && navaiLayer.navaiHeatmapShown &&
                          navaiLayer.baseMap &&
                          navaiLayer.baseMap.zoomLevel >= navaiLayer.tileGridMinZoom
                 navai: navaiLayer.navaiAvailable ? navaiLayer.navai : null
@@ -154,12 +155,16 @@ AppPlugin {
                     : QtPositioning.coordinate(0, 0)
                 zoomLevel: navaiLayer.baseMap ? navaiLayer.baseMap.zoomLevel : 0
                 bearing: navaiLayer.baseMap ? navaiLayer.baseMap.bearing : 0
+                opacity: navaiLayer.navaiAvailable
+                    ? navaiLayer.navai.heatmapOpacityFact.value / 100
+                    : 1
                 z: 99900
             }
 
             // Optical flow track: where the camera says the aircraft went.
             Repeater {
-                model: navaiLayer.navaiActive && navaiLayer.navaiUdpReady
+                model: navaiLayer.navaiActive && navaiLayer.navaiUdpReady &&
+                       navaiLayer.navaiOpticalTrackShown
                     ? navaiLayer.navai.opticalTrack
                     : []
 

@@ -409,6 +409,53 @@ NavaiOverlay::NavaiOverlay(Fact *parent)
         SLOT(updateEnabled())
     );
 
+    // The tile grid of the NAVAI map with the DINO scores: it can cover the
+    // map, so it can be hidden or made fainter; the tiles and the scores are
+    // received all the same.
+    f_heatmap = new Fact(this,
+                         "heatmap",
+                         tr("DINO heatmap"),
+                         tr("Tile grid with the DINO scores"),
+                         Group,
+                         "grid");
+
+    f_heatmapShow = new Fact(f_heatmap,
+                             "show",
+                             tr("Show"),
+                             tr("Show the tile grid on the map"),
+                             Fact::Bool | Fact::PersistentValue);
+    f_heatmapShow->setDefaultValue(true);
+
+    f_heatmapOpacity = new Fact(f_heatmap,
+                                "opacity",
+                                tr("Opacity"),
+                                tr("Opacity of the tile grid"),
+                                Fact::Int | Fact::PersistentValue);
+    f_heatmapOpacity->setUnits("%");
+    f_heatmapOpacity->setMin(5);
+    f_heatmapOpacity->setMax(100);
+    f_heatmapOpacity->setIncrement(5);
+    f_heatmapOpacity->setDefaultValue(100);
+
+    // 250 m tiles are readable from about zoom 8; farther out they are dots.
+    f_heatmapZoom = new Fact(f_heatmap,
+                             "zoom",
+                             tr("Min zoom"),
+                             tr("Map zoom level the tile grid appears from"),
+                             Fact::Int | Fact::PersistentValue);
+    f_heatmapZoom->setMin(1);
+    f_heatmapZoom->setMax(20);
+    f_heatmapZoom->setDefaultValue(8);
+
+    // The optical flow track: the points are received while it is hidden.
+    f_opticalTrack = new Fact(this,
+                              "oflow",
+                              tr("Optical flow track"),
+                              tr("Show the optical flow track on the map"),
+                              Fact::Bool | Fact::PersistentValue,
+                              "chart-line-variant");
+    f_opticalTrack->setDefaultValue(true);
+
     f_plan = new NavaiMapPlan(this);
 
     _camTimer.setSingleShot(true);
