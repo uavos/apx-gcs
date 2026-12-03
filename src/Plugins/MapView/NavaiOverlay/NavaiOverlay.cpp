@@ -2,6 +2,7 @@
 #include "NavaiHeatmap.h"
 #include "NavaiZoneGrid.h"
 
+#include <App/AppLog.h>
 #include <App/AppNotify.h>
 #include <Fleet/Fleet.h>
 #include <Fleet/Unit.h>
