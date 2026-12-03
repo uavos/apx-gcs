@@ -81,6 +81,9 @@ private:
     // built-in flight dynamics (apx-fdm), serves all instances at once
     QProcess *_fdm{};
 
+    QProcess *_keep_awake{};
+    void updateKeepAwake();
+
     // a start point this close to the previous one is the same runway
     static constexpr const double same_runway_dist{1000.0}; // [m]
     void launchFdmAt(const QGeoCoordinate &p, double hdg);

@@ -20,6 +20,15 @@ uses as the unit UID (`SIM1`, `SIM2`, ...). Without it every instance reports th
 the GCS treats them as one unit. Instance `#0` is started without the option and keeps the identity
 it has now.
 
+## Host sleep
+
+While the simulation runs the plugin keeps the computer from idle sleep (macOS: a `caffeinate -i`
+child, ended with the simulation or with the GCS). A sleeping host stops the SIL nodes and `apx-fdm`
+for the whole sleep: on wake-up `apx-fdm` reports that it is hundreds of seconds behind real time
+and resyncs, the GCS reports a telemetry stream latency of the same length for every unit, and the
+autopilots see a sensors outage of that length, so the units drop out of the telemetry and come back
+in a degraded state. The display may still sleep. On other systems nothing is done yet.
+
 ## Simulator type
 
 Besides the detected X-Plane installations, the `Type` option offers `apx-fdm`: the built-in flight

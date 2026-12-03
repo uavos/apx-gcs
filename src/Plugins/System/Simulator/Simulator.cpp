@@ -134,6 +134,8 @@ Simulator::Simulator(Fact *parent)
         stopFdm();
         pShivaKill();
         fdmKill();
+        if (_keep_awake)
+            _keep_awake->kill();
     });
 
     QTimer::singleShot(2000, this, &Simulator::detectXplane);
@@ -432,6 +434,33 @@ void Simulator::updateState()
     bool running = isRunning();
     f_launch->setEnabled(!running);
     f_stop->setEnabled(running);
+    updateKeepAwake();
+}
+
+void Simulator::updateKeepAwake()
+{
+#if defined(Q_OS_MACOS)
+    const bool running = isRunning() || (_fdm && _fdm->state() != QProcess::NotRunning);
+    if (running) {
+        if (_keep_awake && _keep_awake->state() != QProcess::NotRunning)
+            return;
+        if (!_keep_awake) {
+            _keep_awake = new QProcess(this);
+            _keep_awake->setProgram("/usr/bin/caffeinate");
+            // -i: no idle system sleep (the display may still sleep)
+            // -w: ends with the GCS, so that nothing is left behind if it crashes
+            _keep_awake->setArguments(
+                {"-i", "-w", QString::number(QCoreApplication::applicationPid())});
+        }
+        _keep_awake->start();
+        apxMsg() << tr("System sleep disabled while the simulation runs");
+        return;
+    }
+    if (_keep_awake && _keep_awake->state() != QProcess::NotRunning) {
+        _keep_awake->terminate();
+        _keep_awake->waitForFinished(500);
+    }
+#endif
 }
 
 QDir Simulator::userModelsDir()
@@ -665,6 +694,7 @@ void Simulator::launchFdmAt(const QGeoCoordinate &p, double hdg)
     qCDebug(SimLog) << "FDM" << fdm_path << args;
 
     _fdm->start();
+    updateKeepAwake();
 }
 
 void Simulator::stopFdm()
@@ -680,6 +710,7 @@ void Simulator::stopFdm()
     }
     _fdm->deleteLater();
     _fdm = nullptr;
+    updateKeepAwake();
 }
 
 void Simulator::launchShiva()
