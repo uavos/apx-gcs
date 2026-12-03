@@ -20,7 +20,7 @@ apx_module(
     "Vec3.h"
     DEPENDS
     shared.xbus
-    shared.xbus.tcp
+    shared.net
     shared.mandala
 )
 
