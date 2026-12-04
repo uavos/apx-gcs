@@ -11,8 +11,7 @@ class NavaiMapPlan;
 // tile in view and the one under the mouse pointer filled, to show what a
 // single frame covers. One scale is drawn at a time, the one whose tiles
 // have a readable size at the current zoom: zooming in goes from the highest
-// altitude to the lowest. The view is described the same way as for
-// NavaiHeatmap.
+// altitude to the lowest.
 class NavaiZoneGrid : public QQuickPaintedItem
 {
     Q_OBJECT

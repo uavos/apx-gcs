@@ -17,18 +17,8 @@ AppPlugin {
             property var baseMap: ui.map
             property var navai: apx.tools.navai
             property int mapRevision: 0
-            property real trajectoryLineWidth: 1
-            property real trajectoryEndpointDiameter: 5
-            property real opticalLineWidth: 3
-            // The tile grid shows from this zoom (Tools > Navai > DINO heatmap).
-            property real tileGridMinZoom: navaiAvailable ? navai.heatmapZoomFact.value : 8
-
             property bool navaiAvailable: navai !== null && navai !== undefined
             property bool navaiActive: navaiAvailable && navai.active
-            property bool navaiUdpReady: navaiAvailable && navai.udpReady
-            property bool navaiHasGrid: navaiAvailable && navai.tileCount > 0
-            property bool navaiHeatmapShown: navaiAvailable && navai.heatmapShowFact.value
-            property bool navaiOpticalTrackShown: navaiAvailable && navai.opticalTrackFact.value
 
             anchors.fill: parent
             visible: navaiAvailable && navaiActive
@@ -68,7 +58,7 @@ AppPlugin {
             }
 
             // The zone of a map to build on board, drawn from Tools > Navai >
-            // Map download. It does not need the UDP overlay to be enabled.
+            // Map download.
             Loader {
                 active: navaiLayer.navaiAvailable && !!navaiLayer.baseMap
                 sourceComponent: Component {
@@ -140,69 +130,8 @@ AppPlugin {
                 }
             }
 
-            // The tile grid and the DINO scores, painted in one pass from the
-            // map copy kept by the plugin, so a huge map costs no QML items.
-            NavaiHeatmap {
-                id: heatmap
-                anchors.fill: parent
-                visible: navaiLayer.navaiActive && navaiLayer.navaiUdpReady &&
-                         navaiLayer.navaiHasGrid && navaiLayer.navaiHeatmapShown &&
-                         navaiLayer.baseMap &&
-                         navaiLayer.baseMap.zoomLevel >= navaiLayer.tileGridMinZoom
-                navai: navaiLayer.navaiAvailable ? navaiLayer.navai : null
-                center: navaiLayer.baseMap
-                    ? navaiLayer.baseMap.center
-                    : QtPositioning.coordinate(0, 0)
-                zoomLevel: navaiLayer.baseMap ? navaiLayer.baseMap.zoomLevel : 0
-                bearing: navaiLayer.baseMap ? navaiLayer.baseMap.bearing : 0
-                opacity: navaiLayer.navaiAvailable
-                    ? navaiLayer.navai.heatmapOpacityFact.value / 100
-                    : 1
-                z: 99900
-            }
-
-            // Optical flow track: where the camera says the aircraft went.
-            Repeater {
-                model: navaiLayer.navaiActive && navaiLayer.navaiUdpReady &&
-                       navaiLayer.navaiOpticalTrackShown
-                    ? navaiLayer.navai.opticalTrack
-                    : []
-
-                delegate: Item {
-                    id: opticalItem
-                    required property var modelData
-                    property var attachedMap: null
-
-                    function attach() {
-                        if (attachedMap === navaiLayer.baseMap)
-                            return
-                        if (attachedMap)
-                            attachedMap.removeMapItem(opticalLine)
-                        attachedMap = navaiLayer.baseMap
-                        if (attachedMap)
-                            attachedMap.addMapItem(opticalLine)
-                    }
-
-                    Component.onCompleted: attach()
-                    Component.onDestruction: {
-                        if (attachedMap)
-                            attachedMap.removeMapItem(opticalLine)
-                    }
-
-                    MapPolyline {
-                        id: opticalLine
-                        visible: opticalItem.modelData.length > 1
-                        path: opticalItem.modelData
-                        line.width: navaiLayer.opticalLineWidth
-                        line.color: "#ffd600"
-                        opacity: 0.6
-                        z: 99990
-                    }
-                }
-            }
-
-            // The results come over UDP or, without the network link, in
-            // the telemetry of the autopilot: the UDP port is not needed.
+            // The positions NAVAI recognized, from the telemetry of the
+            // autopilot (est.cam.lat/lon, est.usr.u3 and u5).
             Repeater {
                 model: navaiLayer.navaiActive
                     ? navaiLayer.navai.resultsModel
@@ -217,42 +146,35 @@ AppPlugin {
                     required property real radiusMeters
                     required property string label
                     required property real itemOpacity
-                    required property var trajectoryCoordinates
                     required property bool latest
 
-                    property var trajectoryMap: null
+                    property var attachedMap: null
                     // Only the latest result is drawn in full: its label, its
-                    // error circle and its trajectory. The earlier ones stay
+                    // error circle. The earlier ones stay
                     // on the map as small half transparent dots, so a long
                     // flight does not bury the map under labels.
                     property bool detailsVisible: latest
 
-                    function attachTrajectory()
+                    function attachToMap()
                     {
-                        if (trajectoryMap === navaiLayer.baseMap)
+                        if (attachedMap === navaiLayer.baseMap)
                             return
 
-                        if (trajectoryMap) {
-                            trajectoryMap.removeMapItem(errorCircle)
-                            trajectoryMap.removeMapItem(trajectoryLine)
-                            trajectoryMap.removeMapItem(trajectoryEndpoint)
+                        if (attachedMap) {
+                            attachedMap.removeMapItem(errorCircle)
                         }
 
-                        trajectoryMap = navaiLayer.baseMap
+                        attachedMap = navaiLayer.baseMap
 
-                        if (trajectoryMap) {
-                            trajectoryMap.addMapItem(errorCircle)
-                            trajectoryMap.addMapItem(trajectoryLine)
-                            trajectoryMap.addMapItem(trajectoryEndpoint)
+                        if (attachedMap) {
+                            attachedMap.addMapItem(errorCircle)
                         }
                     }
 
-                    Component.onCompleted: attachTrajectory()
+                    Component.onCompleted: attachToMap()
                     Component.onDestruction: {
-                        if (trajectoryMap) {
-                            trajectoryMap.removeMapItem(errorCircle)
-                            trajectoryMap.removeMapItem(trajectoryLine)
-                            trajectoryMap.removeMapItem(trajectoryEndpoint)
+                        if (attachedMap) {
+                            attachedMap.removeMapItem(errorCircle)
                         }
                     }
 
@@ -275,44 +197,7 @@ AppPlugin {
                         target: navaiLayer
 
                         function onBaseMapChanged() {
-                            Qt.callLater(resultItem.attachTrajectory)
-                        }
-                    }
-
-                    MapPolyline {
-                        id: trajectoryLine
-
-                        visible: resultItem.latest &&
-                                 resultItem.trajectoryCoordinates.length > 1
-                        opacity: resultItem.itemOpacity * 0.7
-                        z: 99999
-                        line.width: navaiLayer.trajectoryLineWidth
-                        line.color: "#ff7a00"
-                        path: resultItem.trajectoryCoordinates
-                    }
-
-                    MapQuickItem {
-                        id: trajectoryEndpoint
-
-                        visible: resultItem.latest &&
-                                 resultItem.trajectoryCoordinates.length > 0
-                        opacity: resultItem.itemOpacity * 0.7
-                        z: 100000
-                        anchorPoint.x: endpointDot.width / 2
-                        anchorPoint.y: endpointDot.height / 2
-
-                        coordinate: visible
-                            ? resultItem.trajectoryCoordinates[
-                                resultItem.trajectoryCoordinates.length - 1
-                              ]
-                            : QtPositioning.coordinate(0, 0)
-
-                        sourceItem: Rectangle {
-                            id: endpointDot
-                            width: navaiLayer.trajectoryEndpointDiameter
-                            height: width
-                            radius: width / 2
-                            color: "#ff7a00"
+                            Qt.callLater(resultItem.attachToMap)
                         }
                     }
 

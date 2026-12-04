@@ -1,7 +1,6 @@
 apx_plugin(QT
     Core
     Gui
-    Network
     Qml
     Quick
     QuickControls2
@@ -13,10 +12,6 @@ target_sources(${MODULE} PRIVATE
     NavaiOverlayPlugin.h
     NavaiOverlay.cpp
     NavaiOverlay.h
-    NavaiTileMap.cpp
-    NavaiTileMap.h
-    NavaiHeatmap.cpp
-    NavaiHeatmap.h
     NavaiMapGrid.cpp
     NavaiMapGrid.h
     NavaiMapPlan.cpp
