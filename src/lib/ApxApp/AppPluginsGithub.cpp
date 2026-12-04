@@ -50,6 +50,20 @@ AppPluginsGithub::AppPluginsGithub(Fact *parent)
                         "ghcr.io/<owner>/<repo>)"),
                      Text);
 
+    f_user = new Fact(f_install,
+                      "user",
+                      tr("User"),
+                      tr("GitHub user name, for a private package only"),
+                      Text,
+                      "account");
+    f_token = new Fact(f_install,
+                       "token",
+                       tr("Token"),
+                       tr("GitHub access token of a private package (scope read:packages)"),
+                       Text,
+                       "key");
+    f_token->setOpt("secret", true); // not shown in the menu
+
     f_download = new Fact(f_install,
                           "download",
                           tr("Install"),
@@ -243,6 +257,7 @@ void AppPluginsGithub::removeRepo(AppPluginsGithubRepo *r)
         plugins->removePlugin(p);
     }
     apxMsg() << title().append(':') << tr("Removed") << r->repo();
+    r->clearCredentials();
     if (restart) {
         apxMsgW() << title().append(':')
                   << tr("Restart the application to unload the removed plugin");
@@ -258,15 +273,20 @@ void AppPluginsGithub::install()
 {
     QString owner, name;
     if (f_url->text().trimmed().isEmpty()) {
-        apxMsgW() << title().append(':') << tr("Enter the repository URL");
+        apxMsgW() << title().append(':')
+                  << tr("Enter the address of the repository or of its package");
         return;
     }
     if (!parseRepoUrl(f_url->text(), owner, name)) {
-        apxMsgW() << title().append(':') << tr("Invalid repository URL") << f_url->text();
+        apxMsgW() << title().append(':')
+                  << tr("The address is not understood (%1): https://github.com/<owner>/<repo> "
+                        "or ghcr.io/<owner>/<package> is expected")
+                         .arg(f_url->text());
         return;
     }
     if (repo(name) || QFileInfo::exists(dir().absoluteFilePath(name))) {
-        apxMsgW() << title().append(':') << tr("Already installed") << name;
+        apxMsgW() << title().append(':')
+                  << tr("%1 is already installed, remove it to install again").arg(name);
         return;
     }
     // the entry of the removed repository is still used by its loaded plugin
@@ -278,7 +298,8 @@ void AppPluginsGithub::install()
         return;
     }
     if (_installing) {
-        apxMsgW() << title().append(':') << tr("Busy");
+        apxMsgW() << title().append(':')
+                  << tr("Another plugin is being installed, wait for it to finish");
         return;
     }
     auto r = new AppPluginsGithubRepo(this, owner, name);
@@ -286,6 +307,8 @@ void AppPluginsGithub::install()
     r->f_update->setVisible(false);
     r->f_remove->setVisible(false);
     connectRepo(r);
+    // the account is saved with the repository when the package is installed
+    r->setCredentials(f_user->text(), f_token->text());
     _installing = r;
     f_download->setEnabled(false);
     apxMsg() << title().append(':') << tr("Checking") << r->url();
@@ -301,13 +324,19 @@ void AppPluginsGithub::repoChecked()
     if (r == _installing) {
         // the release for this version is found: check the plugin name and download
         if (!r->hasUpdate()) {
-            apxMsgW() << title().append(':') << r->status();
+            apxMsgW() << title().append(':')
+                      << tr("Install failed: package %1 has no version for the application "
+                            "version %2 on this platform")
+                             .arg(r->package(), App::version());
             deleteRepo(r);
             return;
         }
         const QString pname = r->latestPlugin();
         if (App::appPlugins()->plugin(pname)) {
-            apxMsgW() << title().append(':') << tr("Plugin already exists").append(": ") << pname;
+            apxMsgW() << title().append(':')
+                      << tr("Install failed: the plugin %1 is already installed from another "
+                            "source")
+                             .arg(pname);
             deleteRepo(r);
             return;
         }
@@ -343,7 +372,10 @@ void AppPluginsGithub::repoInstalled(QString libPath)
     if (r == _installing) {
         _installing = nullptr;
         f_download->setEnabled(true);
+        // the form is cleared, the account is kept with the installed repository
         f_url->setValue(QString());
+        f_user->setValue(QString());
+        f_token->setValue(QString());
         r->setSection(tr("Installed"));
         r->f_update->setVisible(true);
         r->f_remove->setVisible(true);
@@ -426,7 +458,7 @@ void AppPluginsGithub::repoFailed()
 void AppPluginsGithub::checkForUpdates()
 {
     if (!_checking.isEmpty()) {
-        apxMsgW() << title().append(':') << tr("Busy");
+        apxMsgW() << title().append(':') << tr("The check for updates is already going on");
         return;
     }
     QList<AppPluginsGithubRepo *> list;
@@ -443,7 +475,8 @@ void AppPluginsGithub::checkForUpdates()
         return;
     }
     if (list.isEmpty()) {
-        apxMsgW() << title().append(':') << tr("Busy");
+        apxMsgW() << title().append(':')
+                  << tr("All plugins are being checked or downloaded, wait for them to finish");
         return;
     }
     apxMsg() << title().append(':') << tr("Checking for updates") << App::version();

@@ -28,8 +28,9 @@
 /*
  * A third party plugin repository installed from GitHub (or being installed):
  * AppDirs::githubPlugins()/<repo>/<Name>.so with the release info in <repo>/<repo>.json.
- * The plugin is released as the public package ghcr.io/<owner>/<repo> (GitHub Packages), so the
- * repository itself may be private. The file <Name>-<os>-<arch>.zip of the package version is
+ * The plugin is released as the package ghcr.io/<owner>/<repo> (GitHub Packages): a public package
+ * is read anonymously whatever the repository visibility is, a private one with the GitHub user
+ * and token of this repository entry. The file <Name>-<os>-<arch>.zip of the package version is
  * unpacked into the repository folder.
  * Package versions are tagged with the application version plus the plugin build number
  * ([v]11.2.32.1), check() finds the latest one built for the current application version.
@@ -49,6 +50,21 @@ public:
     QString url() const;
     // ghcr.io/<owner>/<repo>
     QString package() const { return _gh.packageRef(); }
+
+    // Account to read a private package: the GitHub user name and the access token given by the
+    // package owner. It is entered with the install and kept once the package is installed, so
+    // every repository has its own token for the update checks and downloads.
+    // The account is a secret of the application (AppSecrets) named secretName(), "<user>:<token>":
+    // it is kept in the keychain of the system only, nothing of it is written to the settings.
+    // The fields show the user name and a mask of the token.
+    Fact *f_user{};
+    Fact *f_token{};
+    // plugins/github/<repo>
+    QString secretName() const;
+    // account for a new repository to install, saved when the install succeeds
+    void setCredentials(const QString &user, const QString &token);
+    // forget the saved account (the repository is removed)
+    void clearCredentials();
     QDir dir() const;
 
     bool isInstalled() const { return !_info.isEmpty(); }
@@ -109,6 +125,18 @@ private:
 
     QStringList _candidates; // check: tags for the application version to look into, the latest first
 
+    // account entered for the install in progress
+    QString _newUser;
+    QString _newToken;
+
+    bool _accountUpdating{}; // the account fields are set here, not edited
+    void accountEdited();
+    // the fields from the secret
+    void showAccount();
+    // check() or install() to go on with when the token is read from the storage
+    void (AppPluginsGithubRepo::*_resume)(){};
+    bool tokenPending(void (AppPluginsGithubRepo::*resume)());
+
     QVersionNumber _latestVersion;
     QString _latestTag;
     QString _latestAsset;
@@ -117,9 +145,19 @@ private:
 
     void init();
     void updateStatus();
+    // the kept account of the installed repository is the one in use
+    void updateCredentials();
     QString infoPath() const;
     static bool writeInfo(const QString &path, const QJsonObject &info);
-    void fail(const QString &msg);
+    // what is going on, to tell what has failed
+    enum Stage { Idle, Checking, Downloading };
+    Stage _stage{Idle};
+    QString operation() const;
+    // the failure of the last check or download, shown in the entry until the next success
+    QString _lastError;
+    // msg: the reason, hint: what the user can do about it
+    void fail(const QString &msg, const QString &hint = {});
+    void packageFailed(const QString &msg);
 
     void checkNext();
     void checkFinished(const QString &tag,

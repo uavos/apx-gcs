@@ -51,6 +51,8 @@ Rectangle {
 
         color: activeFocus?Material.color(Material.Yellow):Material.primaryTextColor
         text: fact.text
+        // secret values (tokens) are not readable in the menu
+        echoMode: fact.opts.secret ? TextInput.Password : TextInput.Normal
 
         activeFocusOnTab: true
         selectByMouse: true

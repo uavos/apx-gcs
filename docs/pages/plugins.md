@@ -142,8 +142,22 @@ application. Each repository gets a folder in the user plugins folder:
 
 The repository keeps the plugin sources (C++ or QML) and publishes the plugin as a
 [GitHub Packages](https://docs.github.com/en/packages) container package
-`ghcr.io/<owner>/<repo>`. The package must be public (the GCS reads it anonymously); its
-visibility does not depend on the repository, so the repository itself may be private.
+`ghcr.io/<owner>/<repo>`. The package visibility does not depend on the repository:
+
+* a public package is read anonymously, also when the repository itself is private;
+* a private package is read with a GitHub user name and an access token given by the package
+  owner (a personal access token with the `read:packages` scope). Enter `User` and `Token`
+  together with the repository on the `Install plugin` page. When the package is installed they
+  are kept for this repository only and used for its update checks and downloads, so plugins
+  of different owners keep different tokens. They can be changed later in the entry of the
+  installed repository (section `Account`) and are deleted when the repository is removed.
+
+  The account is kept in the keychain of the system only (macOS Keychain; Linux Secret Service,
+  shown by `Passwords and Keys`), as the record `plugins/github/<repo>` of `APX Ground Control`
+  with the value `<user>:<token>`. Nothing of it is written to the application settings or to
+  any other file. Where the system has no keychain the account is not kept: it works until the
+  application exits and has to be entered again in the repository entry after a restart.
+
 A package version is an OCI artifact with the plugin library built for every platform as a
 zip archive named `<Name>-<os>-<arch>.zip` (`linux-x86_64`, `macos-universal`, `macos-arm64`)
 with `<Name>.so|dylib` inside; the GCS unpacks it into the repository folder and verifies the
@@ -189,3 +203,29 @@ Installed repositories are listed in the same menu with their version tag and st
 build is the latest one for this version, `Remove` deletes the folder. A restart is needed to
 reload a plugin that is already running; a plugin disabled by the version check is loaded right
 after the install.
+
+### Messages
+
+Every message starts with the repository it is about. A failure tells what has failed
+(`Install failed`, `Check for updates failed`, `Update failed`), the reason, and what to do.
+The reason of the last failure is also shown in the entry of the plugin until the next success.
+
+| Reason in the message | What it means | What to do |
+|---|---|---|
+| `package ... is not found or is private, and no access token is set for it` | the package can't be read anonymously: its address is wrong, or it is private and there is no token | check the address; for a private package enter `User` and `Token` (Install plugin page, or section `Account` of the installed plugin) |
+| `... and its access token is rejected by GitHub (wrong, expired or revoked)` | GitHub does not accept the token | enter the right token, or ask the owner of the package for a new one |
+| `... or its access token gives no access to it` | the token is valid, but not for this package: no `read:packages` scope, no access to the package, or a wrong address | check the address and the token |
+| `the access token ... is rejected by GitHub ..., going on without it` (warning) | a public package is read although its token is not accepted | replace or delete the token |
+| `no connection to ...` | the server did not answer: no network, a proxy or a firewall | check the internet connection |
+| `... has answered: ... (HTTP ...)` | the registry has refused the request for another reason (for example too many requests) | try again later |
+| `has no version for the application version ... on this platform` / `Not available for version ...` | the owner has not published a build for this GCS version or this platform | wait for the build or ask the owner |
+| `Not compatible with version ..., reinstall ...` | the installed plugin is built for another GCS version | install the offered build (`Update`) |
+| `Plugin disabled: ... (requires release ...)` | the same, reported on start: the plugin is not loaded | update the plugin |
+| `the downloaded file is damaged (checksum mismatch)`, `the downloaded file is empty` | the download is broken | try again |
+| `the archive ... is refused`, `can't unpack the archive`, `no plugin library in the archive` | the published archive is not a valid plugin archive | report to the owner of the plugin |
+| `the plugin ... is already installed from another source` | a plugin with the same name is bundled or installed from another repository | remove the other one first |
+| `can't create the folder`, `can't write the file` | no rights or no space in the user plugins folder | check the folder |
+| `... is already installed, remove it to install again` | the repository folder exists | remove the plugin first |
+| `Restart the application to ...` | a loaded plugin can't be unloaded or replaced while running | restart |
+| `System keychain is not available, secrets are not kept` / `Secret is not saved ...` | there is no keychain service, the token is known until exit only | start the keychain service of the system; enter the token after every start meanwhile |
+

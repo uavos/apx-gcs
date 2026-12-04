@@ -28,9 +28,10 @@
 #include <QNetworkRequest>
 
 /*
- * Public package of the GitHub Container registry: ghcr.io/<owner>/<name>.
+ * Package of the GitHub Container registry: ghcr.io/<owner>/<name>.
  * The package visibility does not depend on the repository, so a private repository
- * can publish a public package. Public packages are read anonymously.
+ * can publish a public package. Public packages are read anonymously, a private package
+ * is read with a GitHub user name and a personal access token (scope read:packages).
  * A package version (tag) is an OCI artifact: every file is a layer of the manifest,
  * named by the layer annotation org.opencontainers.image.title and addressed by its
  * sha256 digest (as pushed by `oras push ghcr.io/<owner>/<name>:<tag> <files>`).
@@ -50,8 +51,24 @@ public:
     // file name of a manifest layer (org.opencontainers.image.title)
     static QString layerTitle(const QJsonObject &layer);
 
+    // GitHub user and personal access token to read private packages, empty token: anonymous.
+    // They are sent to the registry token service only, over a verified TLS connection.
+    void setCredentials(const QString &user, const QString &token);
+    bool hasCredentials() const { return !_password.isEmpty(); }
+
+    // why the last request has failed, for the caller to tell what to do about it
+    enum Failure {
+        OtherFailure,
+        NetworkFailure,       // no answer of the server
+        NoTokenFailure,       // the package is not readable anonymously and no token is set
+        TokenRejectedFailure, // the token is not accepted by GitHub
+        NoAccessFailure,      // the token is accepted but the package is not readable with it
+    };
+    Failure failure() const { return _failure; }
+
 private:
     enum Op { None, Tags, Manifest, Download };
+    enum Auth { NoAuth, Bearer, Basic };
 
     QString _package;
 
@@ -59,7 +76,12 @@ private:
     QString _arg;    // tag or digest of the current request
     bool _retried{}; // the request is repeated once with a new token
 
-    QByteArray _token; // anonymous pull token
+    QString _user;
+    QString _password;
+    bool _anonymous{}; // the credentials were rejected: public packages are still read without them
+    Failure _failure{OtherFailure};
+
+    QByteArray _token; // pull token of the registry
 
     QStringList _tags; // pages collected by requestTags
     int _tagsPages{};
@@ -69,7 +91,7 @@ private:
 
     QNetworkAccessManager _net;
     QNetworkReply *_reply{};
-    QNetworkReply *request(const QUrl &url, bool auth);
+    QNetworkReply *request(const QUrl &url, Auth auth);
     QNetworkReply *takeReply(QObject *sender);
 
     QTemporaryFile *_file{};
@@ -80,7 +102,7 @@ private:
     void requestBlob(const QUrl &url, bool auth);
     bool retryWithNewToken(QNetworkReply *reply);
     void fail(const QString &msg);
-    QString errorText(QNetworkReply *reply, const QByteArray &body) const;
+    QString errorText(QNetworkReply *reply, const QByteArray &body);
 
 private slots:
     void responseToken();
@@ -101,6 +123,8 @@ public slots:
 signals:
     void finished();
     void error(QString msg);
+    // not a failure: the request goes on (the token is rejected, the package is read without it)
+    void warning(QString msg);
 
     void tagsInfo(QStringList tags);
     void manifestInfo(QString tag, QJsonObject manifest);

@@ -28,8 +28,10 @@
 
 /*
  * Third party plugins installed from GitHub repositories.
- * The repository publishes the public package ghcr.io/<owner>/<repo> (GitHub Packages, the
- * repository may be private). A package version provides the plugin library built for every
+ * The repository publishes the package ghcr.io/<owner>/<repo> (GitHub Packages). A public package
+ * is read anonymously, also when the repository is private; a private package is read with the
+ * GitHub user and the access token (scope read:packages) given by its owner: they are entered
+ * with the install and kept per repository in the keychain of the system (AppSecrets). A package version provides the plugin library built for every
  * platform as a file named <Name>-<os>-<arch>.zip (linux-x86_64, macos-universal, macos-arm64).
  * Versions are tagged with the application version plus the plugin build number ([v]11.2.32.1),
  * the archive of the latest version for the current application version is unpacked into
@@ -49,6 +51,10 @@ public:
 
     Fact *f_install; // page
     Fact *f_url;
+    // account of a private package (empty for a public one): used for this install and then
+    // kept with the installed repository, see AppPluginsGithubRepo
+    Fact *f_user;
+    Fact *f_token;
     Fact *f_download;
 
     Fact *f_auto;

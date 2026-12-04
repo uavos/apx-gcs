@@ -41,6 +41,18 @@ QString GithubPackages::layerTitle(const QJsonObject &layer)
     return layer.value("annotations").toObject().value("org.opencontainers.image.title").toString();
 }
 
+void GithubPackages::setCredentials(const QString &user, const QString &token)
+{
+    const QString u = user.trimmed();
+    const QString t = token.trimmed();
+    if (u == _user && t == _password)
+        return;
+    _user = u;
+    _password = t;
+    _anonymous = false;
+    _token.clear(); // the pull token was issued for the previous identity
+}
+
 void GithubPackages::abort()
 {
     if (_reply) {
@@ -56,7 +68,7 @@ void GithubPackages::abort()
     _op = None;
 }
 
-QNetworkReply *GithubPackages::request(const QUrl &url, bool auth)
+QNetworkReply *GithubPackages::request(const QUrl &url, Auth auth)
 {
     QNetworkRequest request(url);
 
@@ -75,8 +87,14 @@ QNetworkReply *GithubPackages::request(const QUrl &url, bool auth)
     } else {
         request.setRawHeader("Accept", "*/*");
     }
-    if (auth)
+    if (auth == Bearer) {
         request.setRawHeader("Authorization", QByteArray("Bearer ") + _token);
+    } else if (auth == Basic) {
+        // the registry takes any user name with a valid token, but not an empty one
+        const QString user = _user.isEmpty() ? QStringLiteral("token") : _user;
+        request.setRawHeader("Authorization",
+                             QByteArray("Basic ") + (user + ":" + _password).toUtf8().toBase64());
+    }
 
     // qDebug() << url;
 
@@ -103,25 +121,45 @@ void GithubPackages::fail(const QString &msg)
     emit error(msg);
 }
 
-QString GithubPackages::errorText(QNetworkReply *reply, const QByteArray &body) const
+QString GithubPackages::errorText(QNetworkReply *reply, const QByteArray &body)
 {
     // {"errors":[{"code":"..","message":".."}]}
     const auto errors = QJsonDocument::fromJson(body).object().value("errors").toArray();
     const auto err = errors.isEmpty() ? QJsonObject() : errors.first().toObject();
     const QString code = err.value("code").toString();
     const QString msg = err.value("message").toString();
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QString host = reply->url().host();
+
+    // no answer of the server at all
+    if (status == 0) {
+        _failure = NetworkFailure;
+        return tr("no connection to %1 (%2)").arg(host, reply->errorString());
+    }
 
     // the registry does not tell a missing package from a private one
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (code == "DENIED" || code == "UNAUTHORIZED" || code == "NAME_UNKNOWN"
-        || (msg.isEmpty() && (status == 401 || status == 403 || status == 404)))
-        return tr("Package not found or not public (%1)").arg(packageRef());
+        || (msg.isEmpty() && (status == 401 || status == 403 || status == 404))) {
+        if (!hasCredentials()) {
+            _failure = NoTokenFailure;
+            return tr("package %1 is not found or is private, and no access token is set for it")
+                .arg(packageRef());
+        }
+        if (_anonymous) {
+            _failure = TokenRejectedFailure;
+            return tr("package %1 is not found or is private, and its access token is rejected by "
+                      "GitHub (wrong, expired or revoked)")
+                .arg(packageRef());
+        }
+        _failure = NoAccessFailure;
+        return tr("package %1 is not found, or its access token gives no access to it (the "
+                  "read:packages scope and the access to the package are needed)")
+            .arg(packageRef());
+    }
 
     if (!msg.isEmpty())
-        return msg;
-    if (reply->error())
-        return reply->errorString();
-    return tr("Unknown response");
+        return tr("%1 has answered: %2 (HTTP %3)").arg(host, msg).arg(status);
+    return tr("unexpected answer of %1 (HTTP %2)").arg(host).arg(status);
 }
 
 // requests
@@ -137,11 +175,14 @@ void GithubPackages::start(Op op, const QString &arg)
     _tagsPages = 0;
     _tagsNext.clear();
     _redirects = 0;
+    _failure = OtherFailure;
 
-    if (_token.isEmpty())
+    if (_token.isEmpty()) {
+        _anonymous = false; // the credentials are tried again with every new pull token
         requestToken();
-    else
+    } else {
         send();
+    }
 }
 
 void GithubPackages::requestTags()
@@ -158,13 +199,15 @@ void GithubPackages::requestDownload(QString digest)
 {
     static const QRegularExpression re_digest("^sha256:[0-9a-f]{64}$");
     if (!re_digest.match(digest).hasMatch()) {
-        fail(tr("Invalid digest").append(": ") + digest);
+        _failure = OtherFailure;
+        fail(tr("the package version has no valid checksum of the file (%1)").arg(digest));
         return;
     }
     start(Download, digest);
 }
 
-// anonymous token to read a public package
+// pull token of the registry: for the user when the credentials are set, anonymous otherwise
+// (enough for a public package)
 void GithubPackages::requestToken()
 {
     QUrl url(QString("https://%1/token").arg(registry));
@@ -173,7 +216,7 @@ void GithubPackages::requestToken()
     q.addQueryItem("scope", QString("repository:%1:pull").arg(_package));
     url.setQuery(q);
 
-    _reply = request(url, false);
+    _reply = request(url, hasCredentials() && !_anonymous ? Basic : NoAuth);
     connect(_reply, &QNetworkReply::finished, this, &GithubPackages::responseToken);
 }
 
@@ -189,6 +232,15 @@ void GithubPackages::responseToken()
     if (token.isEmpty())
         token = json.value("access_token").toString();
     if (token.isEmpty()) {
+        // wrong or expired credentials are refused for public packages too: go on without them
+        if (hasCredentials() && !_anonymous) {
+            emit warning(tr("the access token of package %1 is rejected by GitHub (wrong, expired "
+                            "or revoked), going on without it")
+                             .arg(packageRef()));
+            _anonymous = true;
+            requestToken();
+            return;
+        }
         fail(errorText(reply, body));
         return;
     }
@@ -206,12 +258,12 @@ void GithubPackages::send()
         if (url.isEmpty())
             url = QUrl(base + "/tags/list?n=100");
         _tagsPages++;
-        _reply = request(url, true);
+        _reply = request(url, Bearer);
         connect(_reply, &QNetworkReply::finished, this, &GithubPackages::responseTags);
     } break;
     case Manifest: {
         QUrl url(base + "/manifests/" + QString::fromUtf8(QUrl::toPercentEncoding(_arg)));
-        _reply = request(url, true);
+        _reply = request(url, Bearer);
         connect(_reply, &QNetworkReply::finished, this, &GithubPackages::responseManifest);
     } break;
     case Download: {
@@ -219,7 +271,7 @@ void GithubPackages::send()
             _file->deleteLater();
         _file = new QTemporaryFile(this);
         if (!_file->open()) {
-            fail("cannot open temp file");
+            fail(tr("can't create a temporary file for the download"));
             return;
         }
         requestBlob(QUrl(base + "/blobs/" + _arg), true);
@@ -231,7 +283,7 @@ void GithubPackages::send()
 
 void GithubPackages::requestBlob(const QUrl &url, bool auth)
 {
-    _reply = request(url, auth);
+    _reply = request(url, auth ? Bearer : NoAuth);
     connect(_reply, &QNetworkReply::finished, this, &GithubPackages::responseDownload);
     connect(_reply, &QNetworkReply::readyRead, this, [this]() {
         if (_file && _reply)
@@ -336,7 +388,7 @@ void GithubPackages::responseDownload()
         const QUrl location = reply->header(QNetworkRequest::LocationHeader).toUrl();
         const QUrl url = reply->url().resolved(location);
         if (location.isEmpty() || url.scheme() != "https" || ++_redirects > 5) {
-            fail(tr("Invalid redirect"));
+            fail(tr("unexpected redirect of the download"));
             return;
         }
         if (_file) {
@@ -361,7 +413,7 @@ void GithubPackages::responseDownload()
         return;
     }
     if (!_file->flush() || _file->size() <= 0) {
-        fail("no data");
+        fail(tr("the downloaded file is empty"));
         return;
     }
 
@@ -369,7 +421,7 @@ void GithubPackages::responseDownload()
     _file->seek(0);
     QCryptographicHash hash(QCryptographicHash::Sha256);
     if (!hash.addData(_file) || ("sha256:" + hash.result().toHex()) != _arg.toLatin1()) {
-        fail(tr("Checksum mismatch"));
+        fail(tr("the downloaded file is damaged (checksum mismatch)"));
         return;
     }
 

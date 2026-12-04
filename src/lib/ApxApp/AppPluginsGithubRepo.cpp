@@ -26,6 +26,7 @@
 #include <App/AppLog.h>
 #include <App/AppPlugin.h>
 #include <App/AppPlugins.h>
+#include <App/AppSecrets.h>
 
 #include <quazip/JlCompress.h>
 #include <quazip/quazip.h>
@@ -99,6 +100,63 @@ void AppPluginsGithubRepo::init()
                         Action | Remove | BackOnTrigger,
                         "delete");
 
+    // account of a private package, kept in the keychain of the system: shown when read
+    f_user = new Fact(this,
+                      "user",
+                      tr("User"),
+                      tr("GitHub user name, for a private package"),
+                      Text,
+                      "account");
+    f_token = new Fact(this,
+                       "token",
+                       tr("Token"),
+                       tr("GitHub access token of the package (scope read:packages)"),
+                       Text,
+                       "key");
+    for (auto f : {f_user, f_token}) {
+        f->setSection(tr("Account"));
+        f->setVisible(isInstalled());
+        // not edited before the kept account is known
+        f->setEnabled(false);
+        connect(f, &Fact::valueChanged, this, &AppPluginsGithubRepo::accountEdited);
+    }
+
+    auto secrets = AppSecrets::instance();
+    connect(secrets, &AppSecrets::changed, this, [this](QString name) {
+        if (name != secretName())
+            return;
+        showAccount();
+        updateCredentials();
+    });
+    connect(secrets, &AppSecrets::loaded, this, [this](QString name) {
+        if (name != secretName())
+            return;
+        showAccount();
+        updateCredentials();
+        // the check or the install which was waiting for the account
+        if (!_resume)
+            return;
+        const auto resume = _resume;
+        _resume = nullptr;
+        setProgress(-1);
+        (this->*resume)();
+    });
+    const auto where = [this]() {
+        if (!f_token)
+            return;
+        f_token->setDescr(tr("GitHub access token of the package (scope read:packages), kept in")
+                              .append(": ")
+                          + AppSecrets::instance()->storage());
+    };
+    connect(secrets, &AppSecrets::storageChanged, this, where);
+    where();
+
+    // the account of the installed package is read for the update check on start
+    if (isInstalled())
+        secrets->load(secretName());
+    showAccount();
+    updateCredentials();
+
     // GithubPackages
     connect(&_gh, &GithubPackages::tagsInfo, this, &AppPluginsGithubRepo::tagsInfo);
     connect(&_gh, &GithubPackages::manifestInfo, this, &AppPluginsGithubRepo::manifestInfo);
@@ -108,13 +166,115 @@ void AppPluginsGithubRepo::init()
             setProgress(static_cast<int>(rcv * 100 / total));
     });
     connect(&_gh, &GithubPackages::finished, this, [this]() { setProgress(-1); });
-    connect(&_gh, &GithubPackages::error, this, [this](QString msg) {
-        _installAfterCheck = false;
-        _candidates.clear();
-        fail(msg);
+    connect(&_gh, &GithubPackages::error, this, &AppPluginsGithubRepo::packageFailed);
+    connect(&_gh, &GithubPackages::warning, this, [this](QString msg) {
+        apxConsoleW() << title().append(':') << msg;
     });
 
     updateStatus();
+}
+
+QString AppPluginsGithubRepo::secretName() const
+{
+    return QString("plugins/github/%1").arg(_repo.toLower());
+}
+
+// the account is one secret: "<user>:<token>", a token alone when there is no colon
+static void splitAccount(const QString &secret, QString &user, QString &token)
+{
+    const auto i = secret.indexOf(':');
+    user = i < 0 ? QString() : secret.left(i).trimmed();
+    token = secret.mid(i + 1).trimmed();
+}
+static QString joinAccount(const QString &user, const QString &token)
+{
+    // no account without a token: a public package is read anonymously
+    if (token.isEmpty())
+        return {};
+    return user + ":" + token;
+}
+
+// the token itself is never shown
+void AppPluginsGithubRepo::showAccount()
+{
+    if (!f_user || !f_token)
+        return;
+    auto secrets = AppSecrets::instance();
+    QString user, token;
+    splitAccount(secrets->value(secretName()), user, token);
+    _accountUpdating = true;
+    f_user->setValue(user);
+    f_token->setValue(AppSecrets::mask(token));
+    _accountUpdating = false;
+    const bool known = isInstalled() && secrets->isLoaded(secretName());
+    f_user->setEnabled(known);
+    f_token->setEnabled(known);
+}
+
+void AppPluginsGithubRepo::accountEdited()
+{
+    if (_accountUpdating || !isInstalled())
+        return;
+    auto secrets = AppSecrets::instance();
+    // the kept account is not read yet: nothing to change in it
+    if (!secrets->isLoaded(secretName())) {
+        showAccount();
+        return;
+    }
+    QString user, token;
+    splitAccount(secrets->value(secretName()), user, token);
+    user = f_user->text().trimmed();
+    user.remove(':');
+    // the mask is not a token: left as it is, or edited by mistake
+    const QString text = f_token->text().trimmed();
+    if (!AppSecrets::masked(text))
+        token = text;
+    secrets->setValue(secretName(), joinAccount(user, token));
+    showAccount();
+    updateCredentials();
+}
+
+void AppPluginsGithubRepo::updateCredentials()
+{
+    // a repository being installed uses the account entered for it, see setCredentials
+    if (!isInstalled())
+        return;
+    QString user, token;
+    splitAccount(AppSecrets::instance()->value(secretName()), user, token);
+    _gh.setCredentials(user, token);
+}
+
+// The account is read from the keychain in the background: a check started before the answer
+// would go without the token and fail for a private package.
+bool AppPluginsGithubRepo::tokenPending(void (AppPluginsGithubRepo::*resume)())
+{
+    if (!isInstalled())
+        return false;
+    auto secrets = AppSecrets::instance();
+    if (secrets->isLoaded(secretName()))
+        return false;
+    _resume = resume;
+    setProgress(0);
+    secrets->load(secretName());
+    return true;
+}
+
+void AppPluginsGithubRepo::setCredentials(const QString &user, const QString &token)
+{
+    _newUser = user.trimmed();
+    _newUser.remove(':');
+    _newToken = token.trimmed();
+    _gh.setCredentials(_newUser, _newToken);
+}
+
+void AppPluginsGithubRepo::clearCredentials()
+{
+    _newUser.clear();
+    _newToken.clear();
+    _resume = nullptr;
+    AppSecrets::instance()->setValue(secretName(), {});
+    showAccount();
+    _gh.setCredentials({}, {});
 }
 
 QString AppPluginsGithubRepo::url() const
@@ -178,7 +338,11 @@ void AppPluginsGithubRepo::updateStatus()
     f_library->setValue(isInstalled() ? lib + " " + tag : QString());
 
     const QString st = status();
-    setDescr(st.isEmpty() ? url() : st);
+    // the failure of the last check or download is what the entry tells first
+    if (!_lastError.isEmpty())
+        setDescr(_lastError);
+    else
+        setDescr(st.isEmpty() ? url() : st);
 
     // the update action is disabled when the installed release is the latest for this version
     f_update->setEnabled(!_checked || hasUpdate());
@@ -234,6 +398,9 @@ void AppPluginsGithubRepo::check()
 {
     if (busy())
         return;
+    if (tokenPending(&AppPluginsGithubRepo::check))
+        return;
+    _stage = Checking;
     setProgress(0);
     _gh.requestTags();
 }
@@ -285,6 +452,8 @@ void AppPluginsGithubRepo::checkFinished(const QString &tag,
                                          const QString &plugin,
                                          const QString &digest)
 {
+    _stage = Idle;
+    _lastError.clear();
     _checked = true;
     _latestVersion = AppPlugins::pluginVersion(tag);
     _latestTag = tag;
@@ -310,9 +479,12 @@ void AppPluginsGithubRepo::checkFinished(const QString &tag,
 void AppPluginsGithubRepo::install()
 {
     if (busy()) {
-        apxMsgW() << title().append(':') << tr("Busy");
+        apxMsgW() << title().append(':')
+                  << tr("The plugin is being checked or downloaded, wait for it to finish");
         return;
     }
+    if (tokenPending(&AppPluginsGithubRepo::install))
+        return;
     if (!_checked) {
         _installAfterCheck = true;
         check();
@@ -322,8 +494,9 @@ void AppPluginsGithubRepo::install()
         apxMsg() << title().append(':') << status();
         return;
     }
+    _stage = Downloading;
     if (!dir().mkpath(".")) {
-        fail(tr("Can't create folder").append(": ") + dir().absolutePath());
+        fail(tr("can't create the folder %1").arg(dir().absolutePath()));
         return;
     }
     setProgress(0);
@@ -334,7 +507,7 @@ void AppPluginsGithubRepo::install()
 void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
 {
     if (digest != _latestDigest) {
-        fail(tr("Unknown response").append(": ") + digest);
+        fail(tr("an unexpected file is received (%1)").arg(digest));
         return;
     }
     const QDir d = dir();
@@ -364,21 +537,23 @@ void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
         // unpack into a staging folder next to the libraries, validate, then replace
         QTemporaryDir staging(d.absoluteFilePath(".part-XXXXXX"));
         if (!staging.isValid()) {
-            fail(tr("Can't create folder").append(": ") + d.absolutePath());
+            fail(tr("can't create a folder in %1").arg(d.absolutePath()));
             return;
         }
         if (!archiveIsSafe(data->fileName())) {
-            fail(tr("Unsafe archive").append(": ") + _latestAsset);
+            fail(tr("the archive %1 is refused: it is damaged, or has links or paths leading "
+                    "outside the plugin folder")
+                     .arg(_latestAsset));
             return;
         }
         const QDir sd(staging.path());
         if (JlCompress::extractDir(data->fileName(), sd.absolutePath()).isEmpty()) {
-            fail(tr("Can't unpack").append(": ") + _latestAsset);
+            fail(tr("can't unpack the archive %1").arg(_latestAsset));
             return;
         }
         const auto libs = AppPlugins::findLibPlugins(sd);
         if (libs.isEmpty()) {
-            fail(tr("No plugin library in").append(": ") + _latestAsset);
+            fail(tr("no plugin library in the archive %1").arg(_latestAsset));
             return;
         }
         // the archive must not take over plugins living outside this repository
@@ -386,13 +561,14 @@ void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
             const QString pname = AppPlugins::pluginName(lib);
             const auto p = App::appPlugins()->plugin(pname);
             if (p && !p->libFileName.startsWith(d.absolutePath() + "/")) {
-                fail(tr("Plugin already exists").append(": ") + pname);
+                fail(tr("the plugin %1 is already installed from another source (%2)")
+                         .arg(pname, p->libFileName));
                 return;
             }
         }
         info = makeInfo(QFileInfo(libs.first()).fileName());
         if (!writeInfo(sd.absoluteFilePath(infoName), info)) {
-            fail(tr("Can't write").append(": ") + infoPath());
+            fail(tr("can't write the file %1").arg(infoPath()));
             return;
         }
         // commit: the old libraries are replaced with the archive content and the new info
@@ -405,7 +581,7 @@ void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
             else
                 QFile::remove(dest);
             if (!QFile::rename(fi.absoluteFilePath(), dest)) {
-                fail(tr("Can't write").append(": ") + dest);
+                fail(tr("can't write the file %1").arg(dest));
                 return;
             }
         }
@@ -414,7 +590,8 @@ void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
         // bare library: <Name>.so.part and <repo>.json.part are renamed when both are written
         const auto p = App::appPlugins()->plugin(_latestPlugin);
         if (p && !p->libFileName.startsWith(d.absolutePath() + "/")) {
-            fail(tr("Plugin already exists").append(": ") + _latestPlugin);
+            fail(tr("the plugin %1 is already installed from another source (%2)")
+                     .arg(_latestPlugin, p->libFileName));
             return;
         }
         libPath = d.absoluteFilePath(_latestPlugin + "." + ext);
@@ -426,7 +603,7 @@ void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
         if (!data->copy(partPath) || !writeInfo(infoPartPath, info)) {
             QFile::remove(partPath);
             QFile::remove(infoPartPath);
-            fail(tr("Can't write").append(": ") + d.absolutePath());
+            fail(tr("can't write to the folder %1").arg(d.absolutePath()));
             return;
         }
         QFile::remove(libPath);
@@ -434,7 +611,7 @@ void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
         if (!QFile::rename(partPath, libPath) || !QFile::rename(infoPartPath, infoPath())) {
             QFile::remove(partPath);
             QFile::remove(infoPartPath);
-            fail(tr("Can't write").append(": ") + d.absolutePath());
+            fail(tr("can't write to the folder %1").arg(d.absolutePath()));
             return;
         }
         // the previous repository libraries are replaced, not accumulated (as the zip path does)
@@ -444,8 +621,23 @@ void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
         }
     }
 
+    const bool newInstall = _info.isEmpty();
     _info = info;
 
+    // the account which has read the package is kept for its updates, in the keychain only;
+    // none for a public package: what an earlier install of the name has left is removed
+    if (newInstall) {
+        AppSecrets::instance()->setValue(secretName(), joinAccount(_newUser, _newToken));
+        _newUser.clear();
+        _newToken.clear();
+        f_user->setVisible(true);
+        f_token->setVisible(true);
+        showAccount();
+        updateCredentials();
+    }
+
+    _stage = Idle;
+    _lastError.clear();
     setProgress(-1);
     updateStatus();
     apxMsg() << title().append(':') << tr("Installed") << QFileInfo(libPath).fileName()
@@ -466,6 +658,8 @@ void AppPluginsGithubRepo::abort()
 {
     _installAfterCheck = false;
     _candidates.clear();
+    _resume = nullptr;
+    _stage = Idle;
     _gh.abort();
     setProgress(-1);
 }
@@ -476,16 +670,64 @@ void AppPluginsGithubRepo::retire()
     _info = {};
     _checked = false;
     _latestTag.clear();
-    for (auto f : {f_library, f_update, f_remove})
+    clearCredentials();
+    for (auto f : {f_library, f_update, f_remove, f_user, f_token})
         f->deleteFact();
-    f_library = f_update = f_remove = nullptr;
+    f_library = f_update = f_remove = f_user = f_token = nullptr;
     setValue(QVariant());
     setDescr(tr("Removed, restart the application to unload the plugin"));
 }
 
-void AppPluginsGithubRepo::fail(const QString &msg)
+// what has failed: the install of a new repository, or the check or the update of an installed one
+QString AppPluginsGithubRepo::operation() const
 {
+    if (!isInstalled())
+        return tr("Install failed");
+    return _stage == Downloading ? tr("Update failed") : tr("Check for updates failed");
+}
+
+// The request to the package has failed: the reason comes from GithubPackages,
+// what to do about it depends on where the account of the repository is entered.
+void AppPluginsGithubRepo::packageFailed(const QString &msg)
+{
+    _installAfterCheck = false;
+    _candidates.clear();
+
+    const bool installed = isInstalled();
+    QString hint;
+    switch (_gh.failure()) {
+    case GithubPackages::NoTokenFailure:
+        hint = installed
+                   ? tr("For a private package enter User and Token in the entry of the plugin "
+                        "(section Account)")
+                   : tr("For a private package enter User and Token on the Install plugin page");
+        if (!AppSecrets::instance()->available())
+            hint.append(". ").append(tr("The system keychain is not available, so the token is "
+                                        "not kept and is to be entered after every start"));
+        break;
+    case GithubPackages::TokenRejectedFailure:
+    case GithubPackages::NoAccessFailure:
+        hint = installed ? tr("Check User and Token in the entry of the plugin (section Account), "
+                              "or ask the owner of the package for a new token")
+                         : tr("Check the address of the package, User and Token on the Install "
+                              "plugin page");
+        break;
+    case GithubPackages::NetworkFailure:
+        hint = tr("Check the internet connection");
+        break;
+    default:
+        break;
+    }
+    fail(msg, hint);
+}
+
+void AppPluginsGithubRepo::fail(const QString &msg, const QString &hint)
+{
+    const QString text = operation() + ": " + msg;
+    _stage = Idle;
+    _lastError = text;
     setProgress(-1);
-    apxMsgW() << title().append(':') << msg;
-    emit failed(msg);
+    updateStatus();
+    apxMsgW() << title().append(':') << (hint.isEmpty() ? text : text + ". " + hint);
+    emit failed(text);
 }
