@@ -137,10 +137,7 @@ MapItemGroup {
             Text {
                 id: summary
                 anchors.centerIn: parent
-                // the plan, and under it how far the map of the board is
-                text: !zone.plan ? ""
-                    : zone.plan.boardStatus === "" ? zone.plan.summary
-                    : zone.plan.summary + "<br>" + zone.plan.boardStatus
+                text: zone.plan ? zone.plan.summary : ""
                 textFormat: Text.StyledText
                 color: "white"
                 font: apx.font_narrow(zone.map.fontSize)

@@ -24,8 +24,6 @@ class NavaiMapPlan : public Fact
     Q_PROPERTY(QGeoPolygon polygon READ polygon NOTIFY polygonChanged)
     Q_PROPERTY(QGeoCoordinate labelCoordinate READ labelCoordinate NOTIFY polygonChanged)
     Q_PROPERTY(QString summary READ summary NOTIFY summaryChanged)
-    Q_PROPERTY(QString boardStatus READ boardStatus NOTIFY boardStatusChanged)
-    Q_PROPERTY(bool mapReady READ mapReady NOTIFY boardStatusChanged)
     Q_PROPERTY(int downloadPercent READ downloadPercent NOTIFY downloadPercentChanged)
 
 public:
@@ -42,8 +40,6 @@ public:
     Fact *f_send;
     Fact *f_save;
 
-    Fact *f_status;
-
     Q_INVOKABLE void setZone(const QVariantList &coordinates);
     Q_INVOKABLE void addPoint(QGeoCoordinate c, int n = -1);
     Q_INVOKABLE void removePoint(int n);
@@ -54,17 +50,10 @@ public:
     QGeoCoordinate labelCoordinate() const;
     QString summary() const { return m_summary; }
 
-    // What the board says about its map, one line; empty before the first report.
-    QString boardStatus() const { return m_boardStatus; }
-    // False while the board downloads its map or the download failed.
-    bool mapReady() const { return m_mapReady; }
     // The map download of the board as the autopilot telemetry carries it
-    // (est.usr.u1): 0 is not downloading, 1 to 100 the percent done. It comes
-    // without the network link to the board.
+    // (est.usr.u1): 0 is not downloading, 1 to 100 the percent done.
     int downloadPercent() const { return m_downloadPercent; }
     void setDownloadPercent(int percent);
-    // A map_status packet of the board.
-    void setBoardStatus(const QString &state, qint64 tilesDone, qint64 tilesTotal, const QString &text);
 
     // What the board gets of the plan: the zone, the altitudes, the camera.
     // The vertices are rounded the way the node hands them to the board
@@ -92,7 +81,6 @@ signals:
     void sendRequested();
     void polygonChanged();
     void summaryChanged();
-    void boardStatusChanged();
     void downloadPercentChanged();
     void planChanged();
 
@@ -113,8 +101,5 @@ private:
     QVector<NavaiScalePlan> _scales;
     qint64 _tilesCount = 0;
 
-    QString _boardState;
-    QString m_boardStatus;
-    bool m_mapReady = true;
     int m_downloadPercent = 0;
 };

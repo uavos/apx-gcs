@@ -145,13 +145,6 @@ NavaiMapPlan::NavaiMapPlan(Fact *parent)
                       "content-save");
     connect(f_save, &Fact::triggered, this, &NavaiMapPlan::save, Qt::QueuedConnection);
 
-    f_status = new Fact(this,
-                        "status",
-                        tr("Board map"),
-                        tr("What the board says about its map"),
-                        Text);
-    f_status->setEnabled(false);
-
     connect(f_camera, &Fact::valueChanged, this, &NavaiMapPlan::updateCamera);
     for (Fact *f : {f_scales, f_fov, f_overlap})
         connect(f, &Fact::valueChanged, this, &NavaiMapPlan::updatePlan);
@@ -376,47 +369,6 @@ void NavaiMapPlan::send()
     // them to the node of the board, the board lays the tiles out
     if (planIsSendable())
         emit sendRequested();
-}
-
-void NavaiMapPlan::setBoardStatus(const QString &state,
-                                  qint64 tilesDone,
-                                  qint64 tilesTotal,
-                                  const QString &text)
-{
-    QString line;
-    if (state == "building") {
-        const qint64 percent = tilesTotal > 0 ? 100 * qMin(tilesDone, tilesTotal) / tilesTotal : 0;
-        line = tr("Board map: downloading, %1/%2 tiles (%3%)")
-                   .arg(tilesDone)
-                   .arg(tilesTotal)
-                   .arg(percent);
-    } else if (state == "ready") {
-        line = tr("Board map: ready, %1 tiles").arg(tilesTotal);
-    } else if (state == "failed") {
-        line = tr("Board map: download failed");
-    } else {
-        // a map built on the board by hand has no flag
-        line = tr("Board map: no download status");
-    }
-    if (!text.isEmpty() && state != "ready")
-        line.append(", ").append(text);
-
-    // the console gets a change of the state, the tiles done are in the menu and on the map
-    if (state != _boardState) {
-        _boardState = state;
-        if (state == "failed")
-            apxMsgW() << line;
-        else
-            apxMsg() << line;
-    }
-
-    const bool ready = state != "building" && state != "failed";
-    if (line == m_boardStatus && ready == m_mapReady)
-        return;
-    m_boardStatus = line;
-    m_mapReady = ready;
-    f_status->setValue(line);
-    emit boardStatusChanged();
 }
 
 void NavaiMapPlan::setDownloadPercent(int percent)
