@@ -137,7 +137,7 @@ application. Each repository gets a folder in the user plugins folder:
 
 ```
 <Documents>/UAVOS/Plugins/github/<repo>/<Name>.so       plugin library for this platform
-<Documents>/UAVOS/Plugins/github/<repo>/<repo>.json     installed release info (url, package, tag, asset, digest, library)
+<Documents>/UAVOS/Plugins/github/<repo>/<repo>.json     installed release info (url, package, tag, asset, digest, library, account)
 ```
 
 The repository keeps the plugin sources (C++ or QML) and publishes the plugin as a
@@ -157,6 +157,11 @@ The repository keeps the plugin sources (C++ or QML) and publishes the plugin as
   with the value `<user>:<token>`. Nothing of it is written to the application settings or to
   any other file. Where the system has no keychain the account is not kept: it works until the
   application exits and has to be entered again in the repository entry after a restart.
+
+  The release info `<repo>.json` only tells that the repository has an account (`"account": true`).
+  The keychain is not read, written or cleared for a repository without this mark, so a public
+  package never touches the keychain. When the file is deleted or the mark is lost, the account
+  is to be entered again.
 
 A package version is an OCI artifact with the plugin library built for every platform as a
 zip archive named `<Name>-<os>-<arch>.zip` (`linux-x86_64`, `macos-universal`, `macos-arm64`)

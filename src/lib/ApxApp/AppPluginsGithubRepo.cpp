@@ -151,8 +151,9 @@ void AppPluginsGithubRepo::init()
     connect(secrets, &AppSecrets::storageChanged, this, where);
     where();
 
-    // the account of the installed package is read for the update check on start
-    if (isInstalled())
+    // the account of the installed package is read for the update check on start,
+    // the keychain is not asked when the package has none
+    if (hasAccount())
         secrets->load(secretName());
     showAccount();
     updateCredentials();
@@ -202,11 +203,17 @@ void AppPluginsGithubRepo::showAccount()
     auto secrets = AppSecrets::instance();
     QString user, token;
     splitAccount(secrets->value(secretName()), user, token);
+    // no account is kept without a token: the user entered before the token is not lost
+    if (token.isEmpty())
+        user = _pendingUser;
+    else
+        _pendingUser.clear();
     _accountUpdating = true;
     f_user->setValue(user);
     f_token->setValue(AppSecrets::mask(token));
     _accountUpdating = false;
-    const bool known = isInstalled() && secrets->isLoaded(secretName());
+    // nothing to wait for when no account is kept
+    const bool known = isInstalled() && (!hasAccount() || secrets->isLoaded(secretName()));
     f_user->setEnabled(known);
     f_token->setEnabled(known);
 }
@@ -217,7 +224,7 @@ void AppPluginsGithubRepo::accountEdited()
         return;
     auto secrets = AppSecrets::instance();
     // the kept account is not read yet: nothing to change in it
-    if (!secrets->isLoaded(secretName())) {
+    if (hasAccount() && !secrets->isLoaded(secretName())) {
         showAccount();
         return;
     }
@@ -229,9 +236,39 @@ void AppPluginsGithubRepo::accountEdited()
     const QString text = f_token->text().trimmed();
     if (!AppSecrets::masked(text))
         token = text;
-    secrets->setValue(secretName(), joinAccount(user, token));
+    _pendingUser = token.isEmpty() ? user : QString();
+    if (!token.isEmpty()) {
+        // marked before it is kept: a mark without an account is read as no account
+        setHasAccount(true);
+        secrets->setValue(secretName(), joinAccount(user, token));
+    } else if (hasAccount()) {
+        secrets->setValue(secretName(), {});
+        setHasAccount(false);
+    }
+    // no token and no account kept: the keychain is not touched
     showAccount();
     updateCredentials();
+}
+
+void AppPluginsGithubRepo::setHasAccount(bool v)
+{
+    if (v == hasAccount() || !isInstalled())
+        return;
+    if (v)
+        _info["account"] = true;
+    else
+        _info.remove("account");
+    const QString path = infoPath();
+    const QString part = path + ".part";
+    QFile::remove(part);
+    if (writeInfo(part, _info) && (QFile::remove(path) || !QFile::exists(path))
+        && QFile::rename(part, path))
+        return;
+    QFile::remove(part);
+    apxMsgW() << title().append(':') << tr("can't write the file %1").arg(path);
+    if (v)
+        apxMsgW() << title().append(':')
+                  << tr("The account is to be entered again after restart");
 }
 
 void AppPluginsGithubRepo::updateCredentials()
@@ -248,7 +285,8 @@ void AppPluginsGithubRepo::updateCredentials()
 // would go without the token and fail for a private package.
 bool AppPluginsGithubRepo::tokenPending(void (AppPluginsGithubRepo::*resume)())
 {
-    if (!isInstalled())
+    // no account kept: nothing to wait for, the keychain is not asked
+    if (!hasAccount())
         return false;
     auto secrets = AppSecrets::instance();
     if (secrets->isLoaded(secretName()))
@@ -271,8 +309,13 @@ void AppPluginsGithubRepo::clearCredentials()
 {
     _newUser.clear();
     _newToken.clear();
+    _pendingUser.clear();
     _resume = nullptr;
-    AppSecrets::instance()->setValue(secretName(), {});
+    // the folder with the release info may be gone already: the mark is dropped here only
+    if (hasAccount()) {
+        AppSecrets::instance()->setValue(secretName(), {});
+        _info.remove("account");
+    }
     showAccount();
     _gh.setCredentials({}, {});
 }
@@ -515,8 +558,12 @@ void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
     const QString infoName = _repo + ".json";
 
     // the release info is written together with the library: the loader reads it to check the version
-    auto makeInfo = [this](const QString &libName) {
+    // the mark of the kept account: the one entered for a new install, kept as it is by an update
+    const bool account = isInstalled() ? hasAccount() : !_newToken.isEmpty();
+    auto makeInfo = [this, account](const QString &libName) {
         QJsonObject info;
+        if (account)
+            info["account"] = true;
         info["url"] = url();
         info["owner"] = _owner;
         info["repo"] = _repo;
@@ -625,9 +672,10 @@ void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
     _info = info;
 
     // the account which has read the package is kept for its updates, in the keychain only;
-    // none for a public package: what an earlier install of the name has left is removed
+    // none for a public package: the keychain is not touched then
     if (newInstall) {
-        AppSecrets::instance()->setValue(secretName(), joinAccount(_newUser, _newToken));
+        if (hasAccount())
+            AppSecrets::instance()->setValue(secretName(), joinAccount(_newUser, _newToken));
         _newUser.clear();
         _newToken.clear();
         f_user->setVisible(true);

@@ -56,6 +56,8 @@ public:
     // every repository has its own token for the update checks and downloads.
     // The account is a secret of the application (AppSecrets) named secretName(), "<user>:<token>":
     // it is kept in the keychain of the system only, nothing of it is written to the settings.
+    // The release info (<repo>.json) tells that there is one ("account": true), nothing of it:
+    // the keychain is not read, written or cleared for a repository which has no account.
     // The fields show the user name and a mask of the token.
     Fact *f_user{};
     Fact *f_token{};
@@ -68,6 +70,8 @@ public:
     QDir dir() const;
 
     bool isInstalled() const { return !_info.isEmpty(); }
+    // an account of the repository is kept in the keychain
+    bool hasAccount() const { return _info.value("account").toBool(); }
     QString installedTag() const { return _info.value("tag").toString(); }
     QVersionNumber installedVersion() const;
     // the installed release matches the application version
@@ -130,7 +134,12 @@ private:
     QString _newToken;
 
     bool _accountUpdating{}; // the account fields are set here, not edited
+    // the user entered while there is no token: an account without a token is not kept,
+    // the name stays in its field until the token is entered
+    QString _pendingUser;
     void accountEdited();
+    // the mark of the kept account in the release info file
+    void setHasAccount(bool v);
     // the fields from the secret
     void showAccount();
     // check() or install() to go on with when the token is read from the storage
