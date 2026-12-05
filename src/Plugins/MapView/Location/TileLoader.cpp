@@ -23,7 +23,9 @@
 #include <App/AppLog.h>
 #include <App/AppSecrets.h>
 #include <Fact/Fact.h>
+#include <QFileDialog>
 #include <QImage>
+#include <QImageReader>
 #include <QPainter>
 #include <QtConcurrent>
 
@@ -32,8 +34,13 @@
 #define TILE_SIZE 256
 #define TILE_ZOOM_MIN 2
 #define TILE_UP_MAX 5                // zoom levels above a tile its layer may be drawn of
+#define TILE_UP_FILE 8               // the same for a map in a file: nothing is asked of a server
 #define TILE_LAYERS_MAX 4            // layers of a map
 #define TILE_FETCHED_MAX (32 * 1024) // [KB] layer tiles held in memory
+
+#define CACHE_LIMIT 5120                  // [MB] tiles kept on disk for a provider
+#define CACHE_TRIM_WRITTEN (32 << 20)     // [bytes] a folder is looked over once that much was written
+#define CACHE_TRIM_STARTUP 5000           // [ms] after start
 
 #define SESSION_MARGIN 60000 // [ms] a session is asked anew this long before it ends
 #define REFUSED_PAUSE 10000  // [ms] a server that refused is not asked again for this long
@@ -63,6 +70,28 @@ TileLoader::TileLoader(Fact *parent)
                          tr("Disable tiles download"),
                          Bool | PersistentValue,
                          "wifi-off");
+
+    // tiles kept on disk are held to the limit, each provider apart
+    QTimer::singleShot(CACHE_TRIM_STARTUP, this, &TileLoader::trimCaches);
+
+    // maps in files
+    f_pmtiles = new Fact(this,
+                         "pmtiles",
+                         tr("PMTiles"),
+                         tr("Maps in files, shown with no connection"),
+                         Group,
+                         "file-multiple");
+    f_pmtiles_add = new Fact(f_pmtiles,
+                             "add",
+                             tr("Add file"),
+                             tr("Add a map from a PMTiles file to the providers"),
+                             Action | Apply,
+                             "plus");
+    connect(f_pmtiles_add, &Fact::triggered, this, &TileLoader::pickFile);
+
+    f_pmtiles_files = new Fact(f_pmtiles, "files", "", "", Text | PersistentValue);
+    f_pmtiles_files->setVisible(false);
+    connect(f_pmtiles_files, &Fact::valueChanged, this, &TileLoader::syncFiles);
 
     // tiles not drawn while offline are asked when online again
     connect(f_offline, &Fact::valueChanged, this, [this]() {
@@ -116,7 +145,7 @@ void TileLoader::setMap(QString provider, QString type)
     if (m < 0) {
         for (int i = 0; i < _maps.size(); ++i) {
             const auto &tmap = _maps.at(i);
-            if (tmap.provider != provider)
+            if (tmap.hidden || tmap.provider != provider)
                 continue;
             if (m < 0)
                 m = i; // the first of the provider
@@ -172,7 +201,7 @@ bool TileLoader::addProvider(QObject *source, QString provider, QVariantList map
         tmap.kind = TileMap::External;
         tmap.attribution = v.value("attribution").toString();
         tmap.maxZoom = v.value("maxZoom", 20).toInt();
-        tmap.keep = TileKeep::None; // kept by the plugin, as it sees fit
+        tmap.keep = TileKeep::Cache; // kept as the maps of the loader are
         tmap.night = false;
         tmap.owner = source;
         _maps.append(tmap);
@@ -185,6 +214,214 @@ bool TileLoader::addProvider(QObject *source, QString provider, QVariantList map
 void TileLoader::setVisibleArea(double latN, double lonW, double latS, double lonE, int zoom)
 {
     emit visibleAreaChanged(latN, lonW, latS, lonE, zoom);
+}
+
+// maps in PMTiles files
+
+QStringList TileLoader::filePaths() const
+{
+    QStringList paths;
+    const auto list = QJsonDocument::fromJson(f_pmtiles_files->value().toString().toUtf8()).array();
+    for (const auto &i : list) {
+        const auto path = i.toString();
+        if (!path.isEmpty() && !paths.contains(path))
+            paths.append(path);
+    }
+    return paths;
+}
+
+void TileLoader::setFilePaths(const QStringList &paths)
+{
+    const auto json = QJsonDocument(QJsonArray::fromStringList(paths)).toJson(QJsonDocument::Compact);
+    f_pmtiles_files->setValue(paths.isEmpty() ? QString() : QString::fromUtf8(json));
+    syncFiles();
+}
+
+void TileLoader::pickFile()
+{
+    QSettings settings;
+    const auto key = QStringLiteral("PMTilesPath");
+    QDir dir(settings.value(key, QDir::homePath()).toString());
+    if (!dir.exists())
+        dir = QDir::home();
+
+    QFileDialog dlg(nullptr, f_pmtiles_add->descr(), dir.canonicalPath());
+    dlg.setAcceptMode(QFileDialog::AcceptOpen);
+    dlg.setFileMode(QFileDialog::ExistingFiles);
+    dlg.setViewMode(QFileDialog::Detail);
+    dlg.setNameFilters({tr("PMTiles maps") + " (*.pmtiles)", tr("Any files") + " (*)"});
+    if (!dlg.exec() || dlg.selectedFiles().isEmpty())
+        return;
+    settings.setValue(key, QFileInfo(dlg.selectedFiles().first()).absolutePath());
+
+    auto paths = filePaths();
+    for (const auto &file : dlg.selectedFiles()) {
+        const auto path = QFileInfo(file).absoluteFilePath();
+        if (_filePaths.contains(path)) {
+            apxMsgW() << tr("Map file is added already").append(':') << QFileInfo(path).fileName();
+            continue;
+        }
+        // one that is no map is not kept with the settings
+        if (addFile(path))
+            paths.append(path);
+    }
+    setFilePaths(paths);
+}
+
+void TileLoader::syncFiles()
+{
+    // the files of the settings are the maps there are
+    const auto paths = filePaths();
+    for (const auto &path : paths) {
+        if (_fileFacts.contains(path))
+            continue;
+        // one not there now stays in the settings, a drive not connected: listed, to be removed
+        if (!addFile(path))
+            addFileFact(path, QFileInfo(path).fileName(), tr("not loaded"));
+    }
+    const auto listed = _fileFacts.keys();
+    for (const auto &path : listed) {
+        if (!paths.contains(path))
+            removeFile(path);
+    }
+}
+
+void TileLoader::addFileFact(const QString &path, const QString &title, const QString &status)
+{
+    static int count = 0; // names are never used twice
+    auto f = new Fact(f_pmtiles, QString("map%1").arg(++count), title, path, Group, "map");
+    f->setValue(status);
+    auto f_remove = new Fact(f,
+                             "remove",
+                             tr("Remove"),
+                             tr("Remove the map from the providers, the file stays"),
+                             Action | Remove | CloseOnTrigger,
+                             "delete");
+    connect(f_remove, &Fact::triggered, this, [this, path]() {
+        // not from within the signal of the entry that is removed
+        QTimer::singleShot(0, this, [this, path]() {
+            auto paths = filePaths();
+            paths.removeAll(path);
+            setFilePaths(paths);
+        });
+    });
+    _fileFacts.insert(path, f);
+}
+
+bool TileLoader::addFile(const QString &path)
+{
+    const QFileInfo info(path);
+    QSharedPointer<PMTiles> archive(new PMTiles(path));
+    if (!archive->open()) {
+        apxMsgW() << tr("Map file").append(':') << info.fileName() << archive->error();
+        return false;
+    }
+    if (!archive->raster()) {
+        apxMsgW() << tr("Map file").append(':') << info.fileName()
+                  << tr("vector tiles are not supported") << QString("(%1)").arg(archive->tileTypeName());
+        return false;
+    }
+    if (archive->tileType() == PMTiles::Webp || archive->tileType() == PMTiles::Avif) {
+        // read as the image formats installed allow
+        if (!QImageReader::supportedImageFormats().contains(archive->tileTypeName().toLatin1())) {
+            apxMsgW() << tr("Map file").append(':') << info.fileName()
+                      << tr("image format is not supported") << QString("(%1)").arg(archive->tileTypeName());
+            return false;
+        }
+    }
+    if ((_maps.size() + 1) * TILE_LAYERS_MAX > 256)
+        return false;
+
+    // a provider of its own, named as the file
+    QString provider = info.completeBaseName().toLower();
+    static const QRegularExpression other("[^a-z0-9]+");
+    provider.replace(other, "-");
+    while (provider.startsWith('-'))
+        provider.remove(0, 1);
+    while (provider.endsWith('-'))
+        provider.chop(1);
+    if (provider.isEmpty())
+        provider = "pmtiles";
+    const auto base = provider;
+    for (int n = 2; mapProviders().contains(provider); ++n)
+        provider = QString("%1-%2").arg(base).arg(n);
+
+    TileMap tmap;
+    tmap.provider = provider;
+    tmap.type = "map";
+    tmap.title = archive->name().isEmpty() ? info.fileName() : archive->name();
+    tmap.kind = TileMap::File;
+    tmap.source = path;
+    tmap.attribution = archive->attribution();
+    tmap.maxZoom = archive->maxZoom();
+    tmap.keep = TileKeep::None; // the file is the tiles kept
+    tmap.night = false;
+
+    const int m = _maps.size();
+    _maps.append(tmap);
+    _files.insert(m, archive);
+    _filePaths.insert(path, m);
+
+    addFileFact(path,
+                provider,
+                QString("z%1-%2 %3").arg(archive->minZoom()).arg(archive->maxZoom()).arg(archive->tileTypeName()));
+
+    apxMsg() << tr("Map provider added").append(':') << provider;
+    emit mapsChanged();
+    return true;
+}
+
+void TileLoader::removeFile(const QString &path)
+{
+    if (auto f = _fileFacts.take(path))
+        f->deleteFact();
+
+    // listed, though never loaded
+    if (!_filePaths.contains(path))
+        return;
+
+    const int m = _filePaths.take(path);
+    _files.remove(m);
+    _maps[m].hidden = true; // the index stays: the tiles of other maps are told by theirs
+
+    if (m == _map) {
+        // the first map there is
+        _map = 0;
+        loadKey();
+        emit mapChanged();
+    }
+    emit mapsChanged();
+}
+
+// tiles kept on disk
+
+void TileLoader::trimCaches()
+{
+    QStringList providers;
+    for (const auto &tmap : std::as_const(_maps)) {
+        if (tmap.keeps() && !tmap.hidden && !providers.contains(tmap.provider))
+            providers.append(tmap.provider);
+    }
+    for (const auto &provider : std::as_const(providers))
+        trimCache(provider);
+}
+
+void TileLoader::trimCache(const QString &provider)
+{
+    if (_trimming.contains(provider))
+        return;
+    _trimming.insert(provider);
+    _written.remove(provider);
+
+    const QString folder = cachePath() + '/' + provider;
+    const qint64 limit = qint64(CACHE_LIMIT) << 20;
+    QtConcurrent::run(&TileCache::trim, folder, limit).then(this, [this, provider](TileCache::Result result) {
+        _trimming.remove(provider);
+        if (result.removed > 0) {
+            apxConsole() << tr("Map tiles removed from cache").append(':') << provider << result.removed
+                         << QString("(%1 MB)").arg(result.freed >> 20);
+        }
+    });
 }
 
 void TileLoader::loadKey()
@@ -244,12 +481,21 @@ QString TileLoader::locked(const TileMap &map) const
         return tr("API key is not set").append(": ") + map.key;
     if (map.kind == TileMap::External && !map.owner)
         return tr("Map provider plugin is not loaded").append(": ") + map.provider;
+    if (map.hidden)
+        return tr("Map is removed").append(": ") + map.provider;
     return {};
 }
 
 QString TileLoader::mapPath(int map) const
 {
-    return cachePath() + '/' + _maps.at(map).id();
+    // GoogleHybrid, EsriSatellite: the names the folders always had
+    const auto capital = [](QString s) {
+        if (!s.isEmpty())
+            s[0] = s.at(0).toUpper();
+        return s;
+    };
+    const auto &tmap = _maps.at(map);
+    return cachePath() + '/' + tmap.provider + '/' + capital(tmap.provider) + capital(tmap.type);
 }
 
 void TileLoader::sourceDown(int map, const QString &reason, bool refused)
@@ -276,36 +522,71 @@ void TileLoader::sourceUp(int map)
         emit mapChanged();
 }
 
-// tiles on disk: of the maps whose provider allows to keep them
+// tiles on disk: those looked at are kept and shown from there after, with no connection too
 
 bool TileLoader::readTile(quint64 uid, QByteArray *data)
 {
-    const auto path = tilePath(mapPath(type(uid)), uid);
-    if (!QFile::exists(path))
-        return false;
-    if (!data)
-        return true;
+    const int m = type(uid);
+    const QString base = mapPath(m);
+    const QString name = QString::number(level(uid)) + '/' + basename(uid) + ".jpg";
 
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return false;
-    *data = file.readAll();
-    file.close();
-    return !data->isEmpty();
+    const auto versions = mapVersions(m);
+    for (const auto &version : versions) {
+        const QString path = base + '/' + version + '/' + name;
+        if (!QFile::exists(path))
+            continue;
+        if (!data)
+            return true;
+
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        *data = file.readAll();
+        // looked at now: what tells which tiles to keep when the limit is reached
+        TileCache::looked(file);
+        file.close();
+        if (!data->isEmpty())
+            return true;
+    }
+    return false;
+}
+
+QStringList TileLoader::mapVersions(int map)
+{
+    // looked up once a map
+    auto versions = _versions.constFind(map);
+    if (versions == _versions.constEnd()) {
+        auto list = QDir(mapPath(map)).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        std::sort(list.begin(), list.end(), [](const QString &a, const QString &b) {
+            return a.toInt() < b.toInt();
+        });
+        versions = _versions.insert(map, list);
+    }
+    return *versions;
 }
 
 void TileLoader::saveTile(quint64 uid, const QByteArray &data)
 {
-    const QFileInfo info(tilePath(mapPath(type(uid)), uid));
-    auto dir = info.dir();
+    const int m = type(uid);
+    const QString version = QStringLiteral("0");
+    QDir dir(mapPath(m) + '/' + version + '/' + QString::number(level(uid)));
     if (!dir.exists())
         dir.mkpath(".");
 
-    QFile file(info.filePath());
+    QFile file(dir.absoluteFilePath(basename(uid) + ".jpg"));
     if (file.open(QIODevice::WriteOnly)) {
         file.write(data);
         file.close();
     }
+
+    // the folder is there from now on
+    if (!mapVersions(m).contains(version))
+        _versions[m].prepend(version);
+
+    // held to the limit, looked over once in a while
+    const auto &provider = _maps.at(m).provider;
+    if ((_written[provider] += data.size()) >= CACHE_TRIM_WRITTEN)
+        trimCache(provider);
 }
 
 // tiles for the map view
@@ -393,8 +674,9 @@ void TileLoader::request(quint64 uid)
     }
     const auto &tmap = _maps.at(m);
 
-    // a plugin is asked offline too: it may keep tiles of its own
-    const bool offline = f_offline->value().toBool() && tmap.kind != TileMap::External;
+    // a plugin is asked offline too: it may keep tiles of its own; a file is read as ever
+    const bool network = tmap.kind == TileMap::Esri || tmap.kind == TileMap::Google;
+    const bool offline = f_offline->value().toBool() && network;
     const auto reason = offline ? tr("Offline mode") : locked(tmap);
     if (!reason.isEmpty()) {
         failed(uid, reason);
@@ -404,7 +686,7 @@ void TileLoader::request(quint64 uid)
     // past the zoom a map has, the deepest there is, enlarged
     const int up = qMax(0, level(uid) - tmap.maxZoom);
     const int layers = tmap.layers();
-    if (up > TILE_UP_MAX || layers > TILE_LAYERS_MAX) {
+    if (up > (tmap.kind == TileMap::File ? TILE_UP_FILE : TILE_UP_MAX) || layers > TILE_LAYERS_MAX) {
         failed(uid, tr("No map at this zoom"));
         return;
     }
@@ -477,6 +759,24 @@ void TileLoader::fetch(quint64 key)
                                   Q_ARG(int, z),
                                   Q_ARG(int, int(tx)),
                                   Q_ARG(int, int(ty)));
+        return;
+
+    case TileMap::File: {
+        QByteArray data;
+        if (const auto archive = _files.value(m))
+            data = archive->tile(z, tx, ty);
+        if (!data.isEmpty() && !isImage(data)) {
+            // WebP and AVIF: as the image formats of the system read them
+            const auto image = QImage::fromData(data);
+            data.clear();
+            if (!image.isNull()) {
+                QBuffer buffer(&data);
+                buffer.open(QIODevice::WriteOnly);
+                image.save(&buffer, "PNG");
+            }
+        }
+        layerLoaded(key, data);
+    }
         return;
 
     case TileMap::Esri:
@@ -611,6 +911,11 @@ void TileLoader::externalLoaded(quint64 key, QByteArray data)
     }
 
     sourceUp(m);
+    layerLoaded(key, data);
+}
+
+void TileLoader::layerLoaded(quint64 key, const QByteArray &data)
+{
     _fetched.insert(key, new QByteArray(data), qMax(1, int(data.size() / 1024)));
 
     const int layer = layerIndex(key);
@@ -640,7 +945,9 @@ void TileLoader::landed(quint64 uid, int layer, const QByteArray &data)
     auto &l = job->layers[layer];
     if (data.isEmpty()) {
         // none here: the tile of the zoom above, to be drawn enlarged
-        if (l.up < TILE_UP_MAX && level(uid) - l.up > TILE_ZOOM_MIN) {
+        const int m = type(uid);
+        const bool file = m < _maps.size() && _maps.at(m).kind == TileMap::File;
+        if (l.up < (file ? TILE_UP_FILE : TILE_UP_MAX) && level(uid) - l.up > TILE_ZOOM_MIN) {
             l.up++;
             ask(uid, layer);
             return;

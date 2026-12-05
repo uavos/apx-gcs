@@ -27,6 +27,8 @@
 #include <App/AppDirs.h>
 #include <Fact/Fact.h>
 
+#include "PMTiles.h"
+#include "TileCache.h"
 #include "TileMaps.h"
 
 class TileLoader : public Fact
@@ -52,6 +54,11 @@ public:
     static TileLoader *instance() { return _instance; }
 
     Fact *f_offline;
+
+    // maps in PMTiles files
+    Fact *f_pmtiles;
+    Fact *f_pmtiles_add;
+    Fact *f_pmtiles_files; // paths of the files, kept with the settings
 
     // map settings, set by the map view
     // names not known are resolved to what there is: the first provider, its first type
@@ -99,10 +106,6 @@ public:
             .toUpper();
     }
     static auto cachePath() { return AppDirs::storage().absoluteFilePath("maps"); }
-    static auto tilePath(const QString &mapPath, quint64 uid)
-    {
-        return QStringList({mapPath, QString::number(level(uid)), basename(uid)}).join('/');
-    }
 
 protected:
     void updateStatus();
@@ -120,7 +123,7 @@ private:
     const TileMap &map() const { return _maps.at(_map); }
     // why no tile of the map can be asked: a key or an address not set
     QString locked(const TileMap &map) const;
-    // folder the tiles of the map are kept in
+    // folder the tiles of the map are kept in: maps/<provider>/<ProviderType>
     QString mapPath(int map) const;
 
     // maps whose source did not answer, with what it said: reported once until it answers again
@@ -160,6 +163,27 @@ private:
     QHash<QNetworkReply *, quint64> _replies;
     // layer tiles fetched recently, empty for none there: several tiles are drawn of one above
     QCache<quint64, QByteArray> _fetched;
+
+    // Maps in PMTiles files: each file is a provider of its own, named as the file.
+    // Its tiles are read from the file, with no connection too, and not kept anywhere else.
+    QHash<int, QSharedPointer<PMTiles>> _files; // by map
+    QHash<QString, int> _filePaths;             // map by path
+    QHash<QString, Fact *> _fileFacts;
+    QStringList filePaths() const;
+    void setFilePaths(const QStringList &paths);
+    bool addFile(const QString &path);
+    void removeFile(const QString &path);
+    // entry of a file in the menu, with its removal
+    void addFileFact(const QString &path, const QString &title, const QString &status);
+
+    // Tiles kept on disk are held to the limit, each provider apart:
+    // over it, those looked at the longest ago are removed
+    QHash<QString, qint64> _written; // [bytes] by provider, since its folder was looked over
+    QSet<QString> _trimming;
+    void trimCache(const QString &provider);
+
+    // a layer tile is there: for the tiles waiting for it
+    void layerLoaded(quint64 key, const QByteArray &data);
 
     static quint64 layerKey(quint64 uid, int layer, int up);
     static int layerMap(quint64 key);
@@ -209,10 +233,21 @@ private:
 
     // tile on disk
     bool readTile(quint64 uid, QByteArray *data);
+
+    // Tiles are kept where the loader always kept them:
+    //   maps/<provider>/<ProviderType>/<version>/<zoom>/<tile>.jpg
+    // (maps/google/GoogleHybrid/...). A tile is read from any version folder there is,
+    // and written to the version folder "0".
+    QStringList mapVersions(int map);
+    QHash<int, QStringList> _versions; // by map, as the folders are
     void saveTile(quint64 uid, const QByteArray &data);
 
 private slots:
     void secretChanged(QString name);
+
+    void pickFile();
+    void syncFiles();
+    void trimCaches();
 
     // answers of a plugin that gives the tiles of its maps
     void externalLoaded(quint64 key, QByteArray data);

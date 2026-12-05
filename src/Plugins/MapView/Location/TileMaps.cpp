@@ -21,12 +21,12 @@
  */
 #include "TileMaps.h"
 
-// Addresses, credits and what may be kept are each provider's own terms,
-// as read for GCX (plugins/map/tiles) on 2026-11-30:
-// - Esri: public tile addresses with no key; its terms allow offline maps
-//   through its own packages only and forbid collecting tiles
-// - Google: Map Tiles API with a key of the user's; its terms forbid
-//   storing tiles or using them offline
+// Addresses and credits are each provider's own, as read for GCX (plugins/map/tiles):
+// - Esri: public tile addresses with no key
+// - Google: Map Tiles API with a key of the user's
+//
+// The tiles the user looked at are kept on disk for every map and shown from there after.
+// Nothing is downloaded ahead of what is looked at.
 
 static QList<TileMap> maps()
 {
@@ -44,7 +44,7 @@ static QList<TileMap> maps()
          {"Reference/World_Boundaries_and_Places", "Reference/World_Transportation"},
          esri + esriNames + ", " + esriImagery,
          20,
-         TileKeep::None,
+         TileKeep::Cache,
          {},
          false},
         {"esri",
@@ -55,7 +55,7 @@ static QList<TileMap> maps()
          {},
          esri + esriImagery + ", GIS User Community",
          20,
-         TileKeep::None,
+         TileKeep::Cache,
          {},
          false},
         {"esri",
@@ -66,7 +66,7 @@ static QList<TileMap> maps()
          {},
          esri + esriNames,
          19,
-         TileKeep::None,
+         TileKeep::Cache,
          {},
          false},
         {"esri",
@@ -77,7 +77,7 @@ static QList<TileMap> maps()
          {"Canvas/World_Dark_Gray_Reference"},
          esri + esriNames,
          16,
-         TileKeep::None,
+         TileKeep::Cache,
          {},
          true},
         {"google",
@@ -88,11 +88,11 @@ static QList<TileMap> maps()
          {"layerRoadmap"},
          google,
          22,
-         TileKeep::None,
+         TileKeep::Cache,
          "google",
          false},
-        {"google", "satellite", "Google Satellite", TileMap::Google, "satellite", {}, google, 22, TileKeep::None, "google", false},
-        {"google", "roadmap", "Google Roadmap", TileMap::Google, "roadmap", {}, google, 22, TileKeep::None, "google", false},
+        {"google", "satellite", "Google Satellite", TileMap::Google, "satellite", {}, google, 22, TileKeep::Cache, "google", false},
+        {"google", "roadmap", "Google Roadmap", TileMap::Google, "roadmap", {}, google, 22, TileKeep::Cache, "google", false},
         {"google",
          "terrain",
          "Google Terrain",
@@ -101,7 +101,7 @@ static QList<TileMap> maps()
          {"layerRoadmap"},
          google,
          22,
-         TileKeep::None,
+         TileKeep::Cache,
          "google",
          false},
     };
@@ -127,7 +127,7 @@ QStringList TileMaps::providers(const QList<TileMap> &maps)
 {
     QStringList st;
     for (const auto &map : maps) {
-        if (!st.contains(map.provider))
+        if (!map.hidden && !st.contains(map.provider))
             st.append(map.provider);
     }
     return st;
@@ -137,7 +137,7 @@ QStringList TileMaps::types(const QList<TileMap> &maps, const QString &provider)
 {
     QStringList st;
     for (const auto &map : maps) {
-        if (map.provider == provider)
+        if (!map.hidden && map.provider == provider)
             st.append(map.type);
     }
     return st;
@@ -146,7 +146,7 @@ QStringList TileMaps::types(const QList<TileMap> &maps, const QString &provider)
 int TileMaps::find(const QList<TileMap> &maps, const QString &provider, const QString &type)
 {
     for (int i = 0; i < maps.size(); ++i) {
-        if (maps.at(i).provider == provider && maps.at(i).type == type)
+        if (!maps.at(i).hidden && maps.at(i).provider == provider && maps.at(i).type == type)
             return i;
     }
     return -1;

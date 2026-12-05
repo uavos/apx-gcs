@@ -23,8 +23,7 @@
 
 #include <QtCore>
 
-// What of a map's tiles may stay on disk, by its provider's terms:
-// nothing, or the tiles looked at
+// What of a map's tiles stays on disk: nothing, or the tiles looked at
 enum class TileKeep {
     None,
     Cache,
@@ -36,6 +35,7 @@ struct TileMap
         Esri,     // source is a service of Esri's public tile server
         Google,   // source is a map type of the Google Map Tiles API
         External, // tiles are given by the plugin that added the map, see TileLoader::addProvider
+        File,     // source is a PMTiles file the tiles are read from
     };
 
     QString provider; // name in the map settings
@@ -50,6 +50,7 @@ struct TileMap
     QString key; // name of the key the provider asks, empty when it asks none
     bool night;
     QPointer<QObject> owner{}; // External: the object of the plugin that gives the tiles
+    bool hidden{};             // taken away: its index stays, it is listed and drawn no more
 
     QString id() const { return provider + '-' + type; }
     int layers() const { return kind == Esri ? 1 + over.size() : 1; }

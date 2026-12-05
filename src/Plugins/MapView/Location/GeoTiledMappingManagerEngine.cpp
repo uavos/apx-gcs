@@ -110,6 +110,8 @@ void GeoTiledMappingManagerEngine::updateMapTypes()
     QList<QGeoMapType> mapTypes;
     for (int i = 0; i < maps.size(); ++i) {
         const auto &map = maps.at(i);
+        if (map.hidden)
+            continue;
         mapTypes << QGeoMapType(mapStyle(map), map.id(), map.title, false, map.night, i, pname, cameraCaps);
     }
     setSupportedMapTypes(mapTypes);
