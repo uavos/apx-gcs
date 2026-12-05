@@ -3,6 +3,8 @@ apx_module(
     SHARED
     SRCS
     "plugin.cpp"
+    "Launcher.cpp"
+    "Launcher.h"
     "SDK/**/*.[h]*"
     DEPENDS
     shared.xbus
@@ -27,7 +29,7 @@ install(TARGETS ${MODULE} LIBRARY DESTINATION ${APX_INSTALL_DATA_DIR}/xplane)
 
 target_include_directories(${MODULE} PRIVATE SDK/CHeaders/XPLM)
 
-target_compile_definitions(${MODULE} PRIVATE XPLM200 VERSION=\"${APX_GIT_VERSION}\")
+target_compile_definitions(${MODULE} PRIVATE XPLM200 XPLM210 VERSION=\"${APX_GIT_VERSION}\")
 
 if(APPLE)
     target_compile_definitions(${MODULE} PRIVATE APL=1 IBM=0 LIN=0)
