@@ -138,6 +138,11 @@ MapControl {
                     {"bind": "est.pos.altitude", "title": "ALT", "prec": "0"},
                 ]
             }
+            // the map credit is in the corner
+            Item {
+                visible: creditsWidth > 0
+                Layout.preferredWidth: creditsWidth
+            }
         }
     }
 }

@@ -41,6 +41,9 @@ apx_lib(
     Positioning
 )
 
+# secrets storage, see App/AppSecrets
+apx_keychain(${MODULE})
+
 apx_qrc(
     ${MODULE}
     BASE
