@@ -45,6 +45,23 @@ provider ask. A reason for no tiles is shown there too: a key not set, a server 
 
 ## Tiles kept on disk
 
-Nothing is kept on disk, and tiles are not downloaded by the area: the terms of Esri allow
-offline maps through its own packages only and forbid collecting tiles, the terms of Google
-forbid storing tiles or using them offline.
+The tiles looked at are kept on disk, for the maps of the loader and for those of other
+plugins alike, where the loader always kept them:
+`Storage/maps/<provider>/<ProviderType>/<version>/<zoom>/<tile>.jpg`, for example
+`Storage/maps/google/GoogleHybrid`. A tile kept is shown from there and not asked again,
+with no connection, in `Offline mode` and with no key too. Tiles kept by the versions before
+are shown as they are. Nothing is downloaded ahead of what is looked at.
+
+5 GB is kept for a provider, each provider apart. Over it, the tiles nobody looked at for the
+longest time are removed until there is room again. What tells is the access time of a tile
+file, set as the tile is shown from disk; the time a tile was downloaded is not looked at.
+
+## PMTiles
+
+`PMTiles` of the `Tile loader` menu adds maps kept in [PMTiles](https://github.com/protomaps/PMTiles)
+files: `Add file` picks a file, and the map is listed in `Tiles provider` under the name of the
+file, with the map type `map`. Its tiles are read from the file, with no connection too, and
+are not kept anywhere else. `Remove` in the entry of a file takes the map away, the file stays.
+
+Files of raster tiles are read (PNG, JPEG; WebP and AVIF where the system reads them);
+vector tiles are not drawn. Past the deepest zoom of a file the map shows it enlarged.
