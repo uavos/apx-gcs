@@ -338,22 +338,44 @@ void TileLoader::viewportReply()
 
 // maps in PMTiles files
 
-QStringList TileLoader::filePaths() const
+QStringList TileLoader::filePaths()
 {
     QStringList paths;
     const auto list = QJsonDocument::fromJson(f_pmtiles_files->value().toString().toUtf8()).array();
     for (const auto &i : list) {
-        const auto path = i.toString();
-        if (!path.isEmpty() && !paths.contains(path))
-            paths.append(path);
+        // a path with the provider name it was given, or a path alone
+        const auto path = i.isObject() ? i.toObject().value("path").toString() : i.toString();
+        if (path.isEmpty() || paths.contains(path))
+            continue;
+        paths.append(path);
+        const auto name = i.toObject().value("name").toString();
+        if (!name.isEmpty() && !_fileNames.contains(path))
+            _fileNames.insert(path, name);
     }
     return paths;
 }
 
+QString TileLoader::filesValue(const QStringList &paths) const
+{
+    if (paths.isEmpty())
+        return {};
+    QJsonArray list;
+    for (const auto &path : paths) {
+        QJsonObject file;
+        file.insert("path", path);
+        file.insert("name", _fileNames.value(path));
+        list.append(file);
+    }
+    return QString::fromUtf8(QJsonDocument(list).toJson(QJsonDocument::Compact));
+}
+
 void TileLoader::setFilePaths(const QStringList &paths)
 {
-    const auto json = QJsonDocument(QJsonArray::fromStringList(paths)).toJson(QJsonDocument::Compact);
-    f_pmtiles_files->setValue(paths.isEmpty() ? QString() : QString::fromUtf8(json));
+    // names of the files listed no more are free again
+    for (auto it = _fileNames.begin(); it != _fileNames.end();)
+        it = paths.contains(it.key()) ? ++it : _fileNames.erase(it);
+
+    f_pmtiles_files->setValue(filesValue(paths));
     syncFiles();
 }
 
@@ -404,6 +426,11 @@ void TileLoader::syncFiles()
         if (!paths.contains(path))
             removeFile(path);
     }
+
+    // the names given now are kept with the paths
+    const auto value = filesValue(paths);
+    if (value != f_pmtiles_files->value().toString())
+        f_pmtiles_files->setValue(value);
 }
 
 void TileLoader::addFileFact(const QString &path, const QString &title, const QString &status)
@@ -452,19 +479,23 @@ bool TileLoader::addFile(const QString &path)
     if ((_maps.size() + 1) * TILE_LAYERS_MAX > 256)
         return false;
 
-    // a provider of its own, named as the file
-    QString provider = info.completeBaseName().toLower();
-    static const QRegularExpression other("[^a-z0-9]+");
-    provider.replace(other, "-");
-    while (provider.startsWith('-'))
-        provider.remove(0, 1);
-    while (provider.endsWith('-'))
-        provider.chop(1);
-    if (provider.isEmpty())
-        provider = "pmtiles";
-    const auto base = provider;
-    for (int n = 2; mapProviders().contains(provider); ++n)
-        provider = QString("%1-%2").arg(base).arg(n);
+    // a provider of its own: the name it was given before, or one made of the file name
+    QString provider = _fileNames.value(path);
+    if (provider.isEmpty() || mapProviders().contains(provider)) {
+        provider = info.completeBaseName().toLower();
+        static const QRegularExpression other("[^a-z0-9]+");
+        provider.replace(other, "-");
+        while (provider.startsWith('-'))
+            provider.remove(0, 1);
+        while (provider.endsWith('-'))
+            provider.chop(1);
+        if (provider.isEmpty())
+            provider = "pmtiles";
+        const auto base = provider;
+        for (int n = 2; mapProviders().contains(provider); ++n)
+            provider = QString("%1-%2").arg(base).arg(n);
+    }
+    _fileNames.insert(path, provider);
 
     TileMap tmap;
     tmap.provider = provider;

@@ -169,7 +169,11 @@ private:
     QHash<int, QSharedPointer<PMTiles>> _files; // by map
     QHash<QString, int> _filePaths;             // map by path
     QHash<QString, Fact *> _fileFacts;
-    QStringList filePaths() const;
+    // the provider name a file was given is kept with its path: the same after a restart,
+    // whatever other files are added or removed
+    QHash<QString, QString> _fileNames; // by path
+    QStringList filePaths();
+    QString filesValue(const QStringList &paths) const;
     void setFilePaths(const QStringList &paths);
     bool addFile(const QString &path);
     void removeFile(const QString &path);
