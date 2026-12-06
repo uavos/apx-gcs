@@ -86,7 +86,7 @@ public:
     QStringList mapTypes() const { return TileMaps::types(_maps, map().provider); }
     QString mapType() const { return map().type; }
     QString mapId() const { return map().id(); }
-    QString mapAttribution() const { return map().attribution; }
+    QString mapAttribution() const;
     QString mapNotice() const;
 
     static inline quint64 uid(quint8 type, quint8 level, quint32 x, quint32 y)
@@ -222,6 +222,16 @@ private:
         qint64 refusedUntil{};  // [ms] since epoch, not asked again before
     };
     QHash<int, Session> _sessions; // by map
+
+    // Google asks its maps to say whose data is in view: asked of the viewport of the map
+    // as the view changes, shown with the credit of the map
+    double _viewN{}, _viewW{}, _viewS{}, _viewE{};
+    int _viewZoom{};
+    QTimer _viewportTimer;
+    QPointer<QNetworkReply> _viewportReply;
+    int _viewportMap{-1};    // map the copyright is of
+    QString _viewportCopyright;
+    void viewportReply();
     QHash<QNetworkReply *, int> _sessionReplies;
     void sessionBegin(int map);
     void sessionRefused(int map, const QString &reason);
@@ -244,6 +254,8 @@ private:
 
 private slots:
     void secretChanged(QString name);
+
+    void viewportRequest();
 
     void pickFile();
     void syncFiles();

@@ -42,6 +42,8 @@ a locked keychain asks to unlock it then.
 
 The credit of the map is always shown at the bottom of the map view, as the terms of every
 provider ask. A reason for no tiles is shown there too: a key not set, a server that refused.
+For the maps of Google it is `Google Maps` and the copyright of the data in view, asked of
+Google as the view changes.
 
 ## Tiles kept on disk
 

@@ -42,6 +42,8 @@
 #define CACHE_TRIM_WRITTEN (32 << 20)     // [bytes] a folder is looked over once that much was written
 #define CACHE_TRIM_STARTUP 5000           // [ms] after start
 
+#define VIEWPORT_DELAY 1000 // [ms] the copyright of a view is asked once the view rests
+
 #define SESSION_MARGIN 60000 // [ms] a session is asked anew this long before it ends
 #define REFUSED_PAUSE 10000  // [ms] a server that refused is not asked again for this long
 
@@ -106,6 +108,10 @@ TileLoader::TileLoader(Fact *parent)
 
     connect(this, &TileLoader::requestCountChanged, this, &TileLoader::updateStatus);
 
+    _viewportTimer.setSingleShot(true);
+    _viewportTimer.setInterval(VIEWPORT_DELAY);
+    connect(&_viewportTimer, &QTimer::timeout, this, &TileLoader::viewportRequest);
+
     // keys of the providers are secrets of the application: given in the map settings,
     // read from the keychain of the system when a map that asks one is chosen
     auto secrets = AppSecrets::instance();
@@ -161,6 +167,9 @@ void TileLoader::setMap(QString provider, QString type)
     _map = m;
     loadKey();
     emit mapChanged();
+
+    // the copyright of the view is of the map chosen
+    _viewportTimer.start();
 }
 
 bool TileLoader::addProvider(QObject *source, QString provider, QVariantList maps)
@@ -213,7 +222,85 @@ bool TileLoader::addProvider(QObject *source, QString provider, QVariantList map
 
 void TileLoader::setVisibleArea(double latN, double lonW, double latS, double lonE, int zoom)
 {
+    _viewN = latN;
+    _viewW = lonW;
+    _viewS = latS;
+    _viewE = lonE;
+    _viewZoom = zoom;
+    _viewportTimer.start();
+
     emit visibleAreaChanged(latN, lonW, latS, lonE, zoom);
+}
+
+QString TileLoader::mapAttribution() const
+{
+    // Google: its name, and the copyright of the data in view
+    QString text = map().attribution;
+    if (_viewportMap == _map && !_viewportCopyright.isEmpty())
+        text += QStringLiteral(" · ") + _viewportCopyright.toHtmlEscaped();
+    return text;
+}
+
+// Google Map Tiles API viewport: the copyright of the data in view
+
+void TileLoader::viewportRequest()
+{
+    const auto &tmap = map();
+    if (tmap.kind != TileMap::Google || _viewZoom <= 0 || f_offline->value().toBool())
+        return;
+
+    // with the session of the map: asked again when there is one
+    const auto session = _sessions.value(_map);
+    const auto key = _keys.value(tmap.key);
+    if (key.isEmpty() || session.token.isEmpty()
+        || session.ends - SESSION_MARGIN <= QDateTime::currentMSecsSinceEpoch())
+        return;
+
+    QUrlQuery query;
+    query.addQueryItem("session", session.token);
+    query.addQueryItem("key", QString::fromLatin1(QUrl::toPercentEncoding(key)));
+    query.addQueryItem("zoom", QString::number(_viewZoom));
+    query.addQueryItem("north", QString::number(_viewN, 'f', 6));
+    query.addQueryItem("south", QString::number(_viewS, 'f', 6));
+    query.addQueryItem("east", QString::number(_viewE, 'f', 6));
+    query.addQueryItem("west", QString::number(_viewW, 'f', 6));
+    QUrl url(GOOGLE_API + "/tile/v1/viewport");
+    url.setQuery(query);
+
+    if (_viewportReply) {
+        _viewportReply->disconnect(this);
+        _viewportReply->abort();
+        _viewportReply->deleteLater();
+    }
+    QNetworkRequest request{url};
+    prepare(&request);
+    _viewportReply = net->get(request);
+    _viewportReply->setProperty("map", _map);
+    connect(_viewportReply, &QNetworkReply::finished, this, &TileLoader::viewportReply);
+}
+
+void TileLoader::viewportReply()
+{
+    auto reply = qobject_cast<QNetworkReply *>(sender());
+    if (!reply)
+        return;
+    reply->deleteLater();
+    if (reply != _viewportReply)
+        return;
+    _viewportReply = nullptr;
+
+    // one not answered leaves the credit as it is
+    if (reply->error() != QNetworkReply::NoError)
+        return;
+
+    const int m = reply->property("map").toInt();
+    const auto copyright = QJsonDocument::fromJson(reply->readAll()).object().value("copyright").toString();
+    if (m == _viewportMap && copyright == _viewportCopyright)
+        return;
+    _viewportMap = m;
+    _viewportCopyright = copyright;
+    if (m == _map)
+        emit mapChanged();
 }
 
 // maps in PMTiles files
@@ -461,6 +548,8 @@ void TileLoader::setKey(QString name, QString key)
             continue;
         _sessions.remove(i);
         _down.remove(i);
+        if (_viewportMap == i)
+            _viewportMap = -1; // asked anew with the key
     }
     reset();
     emit mapChanged();
@@ -1161,6 +1250,10 @@ void TileLoader::sessionReply()
     }
     for (auto key : std::as_const(waiting))
         fetch(key);
+
+    // the copyright of the view waited for the session
+    if (m == _map)
+        _viewportTimer.start();
 }
 
 void TileLoader::sessionRefused(int map, const QString &reason)
