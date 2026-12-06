@@ -34,7 +34,7 @@
 #define TILE_SIZE 256
 #define TILE_ZOOM_MIN 2
 #define TILE_UP_MAX 5                // zoom levels above a tile its layer may be drawn of
-#define TILE_UP_FILE 8               // the same for a map in a file: nothing is asked of a server
+#define TILE_UP_FILE 22              // the same for a map in a file, up to zoom 0: nothing is asked of a server
 #define TILE_LAYERS_MAX 4            // layers of a map
 #define TILE_FETCHED_MAX (32 * 1024) // [KB] layer tiles held in memory
 
@@ -1108,7 +1108,8 @@ void TileLoader::landed(quint64 uid, int layer, const QByteArray &data)
         // none here: the tile of the zoom above, to be drawn enlarged
         const int m = type(uid);
         const bool file = m < _maps.size() && _maps.at(m).kind == TileMap::File;
-        if (l.up < (file ? TILE_UP_FILE : TILE_UP_MAX) && level(uid) - l.up > TILE_ZOOM_MIN) {
+        // a file is looked up to its first zoom: its overview may be all there is of a place
+        if (l.up < (file ? TILE_UP_FILE : TILE_UP_MAX) && level(uid) - l.up > (file ? 0 : TILE_ZOOM_MIN)) {
             l.up++;
             ask(uid, layer);
             return;
