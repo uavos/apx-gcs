@@ -215,9 +215,42 @@ bool TileLoader::addProvider(QObject *source, QString provider, QVariantList map
         tmap.owner = source;
         _maps.append(tmap);
     }
+    // a plugin that goes away takes its maps with it
+    connect(source, &QObject::destroyed, this, [this, provider]() { providerGone(provider); });
+
     apxConsole() << tr("Map provider added").append(':') << provider;
     emit mapsChanged();
     return true;
+}
+
+void TileLoader::providerGone(const QString &provider)
+{
+    const auto reason = tr("Map provider plugin is not loaded").append(": ") + provider;
+    bool current = false;
+    for (int i = 0; i < _maps.size(); ++i) {
+        auto &tmap = _maps[i];
+        if (tmap.kind != TileMap::External || tmap.hidden || tmap.provider != provider)
+            continue;
+
+        // listed no more: another may be added under the name
+        tmap.hidden = true;
+        _down.remove(i);
+        current |= i == _map;
+
+        // tiles asked of it are answered by nobody
+        const auto keys = _flights.keys();
+        for (auto key : keys) {
+            if (layerMap(key) == i)
+                failFlight(key, reason);
+        }
+    }
+    if (current) {
+        // the first map there is
+        _map = 0;
+        loadKey();
+        emit mapChanged();
+    }
+    emit mapsChanged();
 }
 
 void TileLoader::setVisibleArea(double latN, double lonW, double latS, double lonE, int zoom)

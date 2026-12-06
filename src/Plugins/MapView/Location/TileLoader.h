@@ -182,6 +182,9 @@ private:
     QSet<QString> _trimming;
     void trimCache(const QString &provider);
 
+    // the object that gave the tiles of a provider is no more: its maps are taken away
+    void providerGone(const QString &provider);
+
     // a layer tile is there: for the tiles waiting for it
     void layerLoaded(quint64 key, const QByteArray &data);
 
