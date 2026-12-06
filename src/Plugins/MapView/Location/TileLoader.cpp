@@ -885,6 +885,14 @@ void TileLoader::fetch(quint64 key)
     const int m = layerMap(key);
     const int layer = layerIndex(key);
     const auto &tmap = _maps.at(m);
+
+    // Offline mode may be set since the tile was asked: a session given later, a tile of the
+    // zoom above. Nothing is asked of a server then; a plugin and a file are asked as ever.
+    if (f_offline->value().toBool() && (tmap.kind == TileMap::Esri || tmap.kind == TileMap::Google)) {
+        failFlight(key, tr("Offline mode"));
+        return;
+    }
+
     const int z = level(key);
     const quint32 tx = x(key);
     const quint32 ty = y(key);
