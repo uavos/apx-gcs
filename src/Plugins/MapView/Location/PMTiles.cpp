@@ -189,8 +189,8 @@ bool PMTiles::directory(const QByteArray &data, QList<Entry> *entries)
     entries->clear();
     qsizetype pos = 0;
     quint64 count = 0;
-    // an entry takes four bytes at the least
-    if (!varint(data, &pos, &count) || count == 0 || count > quint64(data.size()))
+    // an entry takes four bytes at the least: more entries than what is left is no directory
+    if (!varint(data, &pos, &count) || count == 0 || count > quint64(data.size() - pos) / 4)
         return false;
     entries->resize(qsizetype(count));
 
