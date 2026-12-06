@@ -123,7 +123,7 @@ Available options:
 - `CMAKE_BUILD_TYPE`: Release/Debug/RelWithDebInfo
 - `CMAKE_INSTALL_PREFIX`: Installation directory prefix
 - `CCACHE`: Enable/disable ccache (default: ON)
-- `APX_KEYCHAIN`: Keep API keys in the system keychain (default: ON). On Linux the `libsecret-1-dev` package is required to use GNOME Keyring, without it the keys are kept in a file
+- `APX_KEYCHAIN`: Keep API keys and access tokens in the system keychain (default: ON). On Linux the `libsecret-1-dev` package is required to use GNOME Keyring. There is no other storage: without the keychain they are not kept after exit
 
 ### Output directories
 

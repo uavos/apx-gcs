@@ -34,9 +34,9 @@ AppSecrets *AppSecrets::_instance = nullptr;
 AppSecrets::AppSecrets(QObject *parent)
     : QObject(parent)
 #ifdef APX_KEYCHAIN
-    , _file(false)
+    , _available(true)
 #else
-    , _file(true)
+    , _available(false)
 #endif
 {
     _instance = this;
@@ -83,6 +83,19 @@ QList<AppSecrets::Info> AppSecrets::declared(const QString &prefix) const
     return list;
 }
 
+bool AppSecrets::isLoaded(const QString &name) const
+{
+    return _answered.contains(name);
+}
+
+void AppSecrets::answered(const QString &name)
+{
+    if (_answered.contains(name))
+        return;
+    _answered.insert(name);
+    emit loaded(name);
+}
+
 QString AppSecrets::value(const QString &name) const
 {
     return _values.value(name);
@@ -93,10 +106,12 @@ void AppSecrets::setValue(const QString &name, const QString &value)
     const auto v = value.trimmed();
     _loaded.insert(name);
     _written.insert(name);
-    if (_values.value(name) == v)
-        return;
-    write(name, v);
-    update(name, v);
+    // not read yet: the storage may have what the value here does not tell (to be removed)
+    if (!_answered.contains(name) || _values.value(name) != v) {
+        write(name, v);
+        update(name, v);
+    }
+    answered(name);
 }
 
 void AppSecrets::update(const QString &name, const QString &value)
@@ -112,7 +127,7 @@ void AppSecrets::update(const QString &name, const QString &value)
 
 QString AppSecrets::storage() const
 {
-    return _file ? filePath() : tr("System keychain");
+    return _available ? tr("System keychain") : tr("System keychain (not available)");
 }
 
 QString AppSecrets::mask(const QString &value)
@@ -129,41 +144,35 @@ bool AppSecrets::masked(const QString &text)
     return text.contains(QChar(0x2022));
 }
 
-void AppSecrets::useFile(const QString &reason)
+// There is no other storage: the secrets set from now on are known until the application exits.
+void AppSecrets::unavailable(const QString &reason)
 {
-    if (_file)
+    if (!_available)
         return;
-    _file = true;
-    apxConsoleW() << tr("System keychain is not available, secrets are kept in file").append(':')
-                  << filePath() << QString("(%1)").arg(reason);
+    _available = false;
+    apxMsgW() << tr("System keychain is not available, secrets are not kept").append(':') << reason;
     emit storageChanged();
 }
 
 void AppSecrets::read(const QString &name)
 {
 #ifdef APX_KEYCHAIN
-    if (!_file) {
+    if (_available) {
         auto job = new QKeychain::ReadPasswordJob(SERVICE, this);
         job->setKey(name);
         connect(job, &QKeychain::Job::finished, this, [this, job, name]() {
+            // whatever the answer is, it is the last word of the storage
+            const auto done = qScopeGuard([this, name]() { answered(name); });
             if (_written.contains(name))
                 return; // set since asked
             switch (job->error()) {
             case QKeychain::NoError:
                 update(name, job->textData().trimmed());
                 return;
-            case QKeychain::EntryNotFound: {
-                // kept in the file while the keychain was not there: moved to it
-                const auto v = fileRead(name);
-                if (v.isEmpty())
-                    return;
-                update(name, v);
-                write(name, v);
-            }
+            case QKeychain::EntryNotFound:
                 return;
             default:
-                useFile(job->errorString());
-                update(name, fileRead(name));
+                unavailable(job->errorString());
                 return;
             }
         });
@@ -171,13 +180,14 @@ void AppSecrets::read(const QString &name)
         return;
     }
 #endif
-    update(name, fileRead(name));
+    // nothing to read from
+    answered(name);
 }
 
 void AppSecrets::write(const QString &name, const QString &value)
 {
 #ifdef APX_KEYCHAIN
-    if (!_file) {
+    if (_available) {
         QKeychain::Job *job;
         if (value.isEmpty()) {
             job = new QKeychain::DeletePasswordJob(SERVICE, this);
@@ -189,52 +199,19 @@ void AppSecrets::write(const QString &name, const QString &value)
         job->setKey(name);
         connect(job, &QKeychain::Job::finished, this, [this, job, name, value]() {
             const auto error = job->error();
-            if (error == QKeychain::NoError || (value.isEmpty() && error == QKeychain::EntryNotFound)) {
-                fileWrite(name, {}); // not kept twice
+            if (error == QKeychain::NoError || (value.isEmpty() && error == QKeychain::EntryNotFound))
                 return;
-            }
-            useFile(job->errorString());
-            fileWrite(name, value);
+            unavailable(job->errorString());
+            if (!value.isEmpty())
+                apxMsgW() << tr("Secret is not saved, it is to be entered again after restart")
+                                 .append(':')
+                          << name;
         });
         job->start();
         return;
     }
 #endif
-    fileWrite(name, value);
-}
-
-QString AppSecrets::filePath()
-{
-    // not with the user's documents and preferences: those are copied and shared
-    const QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation));
-    return dir.absoluteFilePath("secrets.ini");
-}
-
-QString AppSecrets::fileRead(const QString &name)
-{
-    const auto path = filePath();
-    if (!QFile::exists(path))
-        return {};
-    const QSettings file(path, QSettings::IniFormat);
-    return file.value(name).toString().trimmed();
-}
-
-void AppSecrets::fileWrite(const QString &name, const QString &value)
-{
-    const auto path = filePath();
-    if (value.isEmpty() && !QFile::exists(path))
-        return;
-    {
-        QSettings file(path, QSettings::IniFormat);
-        if (value.isEmpty()) {
-            if (!file.contains(name))
-                return;
-            file.remove(name);
-        } else {
-            file.setValue(name, value);
-        }
-        file.sync();
-    }
-    // the user alone reads it
-    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    if (!value.isEmpty())
+        apxMsgW() << tr("Secret is not saved, it is to be entered again after restart").append(':')
+                  << name;
 }

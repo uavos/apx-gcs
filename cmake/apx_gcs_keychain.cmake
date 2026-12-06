@@ -1,12 +1,12 @@
-# Secrets of the application (API keys) are kept in the keychain of the system
+# Secrets of the application (API keys, access tokens) are kept in the keychain of the system
 # with QtKeychain (https://github.com/frankosterfeld/qtkeychain, BSD license):
 #
 # * macOS: Keychain
 # * Linux: Secret Service (GNOME Keyring, KWallet), libsecret-1-dev is required to build
 #
 # The library is fetched at configure time, built as a static library and linked to the target.
-# With APX_KEYCHAIN=OFF, or where the system has no keychain service, secrets are kept
-# in a file of the user's own.
+# There is no other storage: with APX_KEYCHAIN=OFF, or where the system has no keychain
+# service, secrets are not kept after the application exits.
 
 option(APX_KEYCHAIN "Keep secrets in the system keychain (QtKeychain)" ON)
 
@@ -16,7 +16,7 @@ set(APX_KEYCHAIN_GIT_TAG
 
 function(apx_keychain target)
     if(NOT APX_KEYCHAIN)
-        message(STATUS "Keychain: disabled, secrets are kept in a file")
+        message(STATUS "Keychain: disabled, secrets are not kept")
         return()
     endif()
 
@@ -39,7 +39,7 @@ function(apx_keychain target)
                 set(LIBSECRET_SUPPORT OFF)
                 message(
                     WARNING
-                        "Keychain: libsecret-1-dev not found, GNOME Keyring will not be used and secrets will be kept in a file"
+                        "Keychain: libsecret-1-dev not found, GNOME Keyring will not be used and secrets will not be kept"
                 )
             endif()
         endif()

@@ -23,9 +23,10 @@
 
 #include <QtCore>
 
-// Secrets of the application, such as API keys: kept in the keychain of the system
-// (macOS Keychain, Linux Secret Service), or in a file of the user's own where the system
-// has none. Never kept with the application preferences.
+// Secrets of the application, such as API keys and access tokens: kept in the keychain of the
+// system only (macOS Keychain, Linux Secret Service). Never written to a file, with the
+// application preferences or elsewhere: where the keychain is not available a secret lives
+// until the application exits and has to be entered again.
 //
 // A secret is declared by the part of the application that uses it, with what it is,
 // for the settings to show a field for it. Its value is read from the storage when asked
@@ -54,13 +55,18 @@ public:
 
     // read from the storage, once
     void load(const QString &name);
+    // the storage has answered for the secret, or it is set here: value() is what there is.
+    // For those who can't go on with an empty value while the storage is being read.
+    bool isLoaded(const QString &name) const;
 
     QString value(const QString &name) const;
     // empty value removes the secret
     void setValue(const QString &name, const QString &value);
 
-    // where the secrets are kept: the keychain, or the path of the file
+    // where the secrets are kept, for the settings to show: the keychain of the system
     QString storage() const;
+    // the keychain has not refused yet; false: secrets are not kept after exit
+    bool available() const { return _available; }
 
     // what the settings show of a secret, never the secret itself
     static QString mask(const QString &value);
@@ -69,6 +75,8 @@ public:
 signals:
     void declaredChanged();
     void changed(QString name);
+    // the storage has answered for the secret, also when there is none
+    void loaded(QString name);
     void storageChanged();
 
 private:
@@ -77,19 +85,16 @@ private:
     QList<Info> _declared;
     QHash<QString, QString> _values;
     QSet<QString> _loaded;  // asked of the storage
+    QSet<QString> _answered; // the storage has answered, or set since started
+    void answered(const QString &name);
     QSet<QString> _written; // set since started: what the storage reads later is older
 
-    // keychain of the system is not used: not built with, or not answering
-    bool _file;
-    void useFile(const QString &reason);
+    // the keychain of the system answers: false when not built with, or when it has refused
+    bool _available;
+    void unavailable(const QString &reason);
 
     void read(const QString &name);
     void write(const QString &name, const QString &value);
-
-    // file of the user's own, read and written by the user alone
-    static QString filePath();
-    static QString fileRead(const QString &name);
-    static void fileWrite(const QString &name, const QString &value);
 
     void update(const QString &name, const QString &value);
 };

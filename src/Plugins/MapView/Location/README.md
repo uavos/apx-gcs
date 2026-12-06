@@ -30,10 +30,10 @@ of the map view settings: a Google Maps Platform API key with the Map Tiles API 
 needs a billing account). Restrict the key to the Map Tiles API and set a daily quota in the
 Google Cloud console. The key serves every Google map and is sent to Google only.
 
-Keys are kept in the keychain of the system: Keychain on macOS, the Secret Service (GNOME
-Keyring, KWallet) on Linux. Where the system has none, they are kept in the file `secrets.ini`
-of the application configuration folder, readable by the user only. Keys are never kept with
-the application preferences, and the settings show only the end of a key.
+Keys are kept in the keychain of the system only: Keychain on macOS, the Secret Service (GNOME
+Keyring, KWallet) on Linux. They are never written to a file or kept with the application
+preferences, and the settings show only the end of a key. Where the system has no keychain,
+a key is known until the application exits and has to be entered again.
 
 The keychain is read when a map that asks a key is chosen, or when `API keys` is opened:
 a locked keychain asks to unlock it then.
