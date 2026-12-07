@@ -52,6 +52,16 @@ static bool archiveIsSafe(const QString &zipPath)
     return zip.getZipError() == UNZ_OK;
 }
 
+// A plugin library is a file, or a bundle directory on macOS (findLibPlugins lists both):
+// a directory is removed with its content, a file or a link with QFile.
+static bool removeLibPlugin(const QString &path)
+{
+    const QFileInfo fi(path);
+    if (fi.isDir() && !fi.isSymLink())
+        return QDir(path).removeRecursively();
+    return QFile::remove(path);
+}
+
 AppPluginsGithubRepo::AppPluginsGithubRepo(Fact *parent, const QJsonObject &info)
     : Fact(parent,
            info.value("repo").toString().toLower(),
@@ -618,9 +628,14 @@ void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
             fail(tr("can't write the file %1").arg(infoPath()));
             return;
         }
-        // commit: the old libraries are replaced with the archive content and the new info
-        for (const auto &f : AppPlugins::findLibPlugins(d))
-            QFile::remove(f);
+        // commit: the old libraries are replaced with the archive content and the new info;
+        // a library left behind would be loaded instead of the new one of the same plugin
+        for (const auto &f : AppPlugins::findLibPlugins(d)) {
+            if (!removeLibPlugin(f)) {
+                fail(tr("can't remove the previous library %1").arg(f));
+                return;
+            }
+        }
         for (const auto &fi : sd.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot)) {
             const QString dest = d.absoluteFilePath(fi.fileName());
             if (fi.isDir())
@@ -653,18 +668,22 @@ void AppPluginsGithubRepo::downloadFinished(QString digest, QFile *data)
             fail(tr("can't write to the folder %1").arg(d.absolutePath()));
             return;
         }
-        QFile::remove(libPath);
+        // the previous repository libraries are replaced, not accumulated (as the zip path does):
+        // a library left behind would be loaded instead of the new one of the same plugin
+        for (const auto &f : AppPlugins::findLibPlugins(d)) {
+            if (removeLibPlugin(f))
+                continue;
+            QFile::remove(partPath);
+            QFile::remove(infoPartPath);
+            fail(tr("can't remove the previous library %1").arg(f));
+            return;
+        }
         QFile::remove(infoPath());
         if (!QFile::rename(partPath, libPath) || !QFile::rename(infoPartPath, infoPath())) {
             QFile::remove(partPath);
             QFile::remove(infoPartPath);
             fail(tr("can't write to the folder %1").arg(d.absolutePath()));
             return;
-        }
-        // the previous repository libraries are replaced, not accumulated (as the zip path does)
-        for (const auto &f : AppPlugins::findLibPlugins(d)) {
-            if (f != libPath)
-                QFile::remove(f);
         }
     }
 
