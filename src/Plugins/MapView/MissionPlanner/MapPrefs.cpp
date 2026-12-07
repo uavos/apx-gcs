@@ -46,6 +46,15 @@ MapPrefs::MapPrefs(Fact *parent)
                       "terrain");
     f_type->setDefaultValue("hybrid");
 
+    // the plugin is put in the tree after it is made, and an action is not told of that:
+    // what is saved is under the path of then, read before the map asks
+    if (parent) {
+        connect(parent, &Fact::pathChanged, this, [this]() {
+            f_provider->loadPresistentValue();
+            f_type->loadPresistentValue();
+        });
+    }
+
     f_keys = new Fact(this,
                       "keys",
                       tr("API keys"),
