@@ -213,6 +213,28 @@ bool parse_args(int argc, char **argv, Options &opt)
         fprintf(stderr, "count must be 1..%d\n", kMaxUnits);
         return false;
     }
+    // atof() accepts `inf` and `nan`, which pass the range checks below
+    const struct
+    {
+        const char *name;
+        double value;
+    } numbers[] = {
+        {"lat", opt.lat},
+        {"lon", opt.lon},
+        {"alt", opt.alt},
+        {"hdg", opt.hdg},
+        {"spacing", opt.spacing},
+        {"speedup", opt.speedup},
+        {"rate", opt.rate},
+        {"wind-spd", opt.wind_spd},
+        {"wind-dir", opt.wind_dir},
+    };
+    for (const auto &i : numbers) {
+        if (std::isfinite(i.value))
+            continue;
+        fprintf(stderr, "%s must be a finite number\n", i.name);
+        return false;
+    }
     if (!(opt.speedup > 0.0)) {
         fprintf(stderr, "speedup must be positive\n");
         return false;
@@ -431,10 +453,21 @@ int main(int argc, char **argv)
 
         while (sim_t + dt <= target && !g_stop) {
             for (auto &u : units) {
-                if (!u.active)
-                    continue;
-                u.aircraft.set_controls(u.link->controls());
+                if (u.active) {
+                    u.aircraft.set_controls(u.link->controls());
+                } else if (u.aircraft.state().on_ground) {
+                    continue; // parked until the node shows up
+                }
+                // an aircraft which lost its node in flight keeps flying
+                // with the last applied controls
                 u.aircraft.step(dt);
+
+                if (!u.active && u.aircraft.state().on_ground) {
+                    // came down without the node: back to the start point
+                    u.aircraft.init(u.start_pos, hdg, opt.alt);
+                    printf("[sim:%d] aircraft on the ground, reset to start\n", u.link->index());
+                    fflush(stdout);
+                }
             }
             sim_t += dt;
             steps++;
