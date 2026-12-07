@@ -156,8 +156,12 @@ void AppPlugins::load(const QStringList &names)
     loadFiles(libFiles);
     loadFiles(qmlFiles);
 
+    // Loading processes events: an install finished meanwhile appends its plugins to the list
+    // (and loads them itself, see loadGithubRepo), so the entries known now are walked by a copy.
+    // Entries are not removed while loading, see removePlugin.
+    const QList<AppPlugin *> list(*this);
     _loading++;
-    for (auto p : *this) {
+    for (auto p : list) {
         if (p->f_enabled->value().toBool()) {
             p->load();
         } else {

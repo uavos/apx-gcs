@@ -125,7 +125,9 @@ void AppPlugin::loadLib()
         sx_blacklist.sync();
 
         bool ok = false;
-        for (auto d : *plugins) {
+        // loading a dependency processes events: the list may get new entries meanwhile
+        const QList<AppPlugin *> list(*plugins);
+        for (auto d : list) {
             if (!depends.contains(d->name))
                 continue;
             ok = true;
