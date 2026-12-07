@@ -123,6 +123,8 @@ void AppPluginsGithubRepo::init()
                        tr("GitHub access token of the package (scope read:packages)"),
                        Text,
                        "key");
+    // the field shows the mask of the kept token: a new token is hidden while it is typed
+    f_token->setOpt("secret", "edit");
     for (auto f : {f_user, f_token}) {
         f->setSection(tr("Account"));
         f->setVisible(isInstalled());

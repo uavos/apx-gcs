@@ -51,8 +51,11 @@ Rectangle {
 
         color: activeFocus?Material.color(Material.Yellow):Material.primaryTextColor
         text: fact.text
-        // secret values (tokens) are not readable in the menu
-        echoMode: fact.opts.secret ? TextInput.Password : TextInput.Normal
+        // Secret values (tokens) are not readable in the menu.
+        // opts.secret: true - the field holds the secret itself, never shown;
+        // "edit" - the field shows a mask of a secret kept elsewhere, hidden while it is typed
+        readonly property var secret: fact.opts.secret
+        echoMode: (secret === true || (secret === "edit" && activeFocus)) ? TextInput.Password : TextInput.Normal
 
         activeFocusOnTab: true
         selectByMouse: true
