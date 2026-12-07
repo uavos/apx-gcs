@@ -44,6 +44,8 @@ class TileLoader : public Fact
     Q_PROPERTY(QString mapType READ mapType NOTIFY mapChanged)
     Q_PROPERTY(QString mapId READ mapId NOTIFY mapChanged)
     Q_PROPERTY(QString mapAttribution READ mapAttribution NOTIFY mapChanged)
+    // logo the provider asks to draw by the credit, the name of its picture: none for most
+    Q_PROPERTY(QString mapLogo READ mapLogo NOTIFY mapChanged)
     // why the map draws no tiles: a key not set, a server that refused
     Q_PROPERTY(QString mapNotice READ mapNotice NOTIFY mapChanged)
 
@@ -87,6 +89,7 @@ public:
     QString mapType() const { return map().type; }
     QString mapId() const { return map().id(); }
     QString mapAttribution() const;
+    QString mapLogo() const;
     QString mapNotice() const;
 
     static inline quint64 uid(quint8 type, quint8 level, quint32 x, quint32 y)

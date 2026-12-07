@@ -270,11 +270,20 @@ void TileLoader::setVisibleArea(double latN, double lonW, double latS, double lo
 
 QString TileLoader::mapAttribution() const
 {
-    // Google: its name, and the copyright of the data in view
+    // Google: the copyright of the data in view, by its logo
     QString text = map().attribution;
-    if (_viewportMap == _map && !_viewportCopyright.isEmpty())
-        text += QStringLiteral(" · ") + _viewportCopyright.toHtmlEscaped();
+    if (_viewportMap == _map && !_viewportCopyright.isEmpty()) {
+        if (!text.isEmpty())
+            text += QStringLiteral(" · ");
+        text += _viewportCopyright.toHtmlEscaped();
+    }
     return text;
+}
+
+QString TileLoader::mapLogo() const
+{
+    // Google asks for its logo where there is room: the plain one, for the dark of the credit
+    return map().kind == TileMap::Google ? QStringLiteral("google-maps-white") : QString();
 }
 
 // Google Map Tiles API viewport: the copyright of the data in view

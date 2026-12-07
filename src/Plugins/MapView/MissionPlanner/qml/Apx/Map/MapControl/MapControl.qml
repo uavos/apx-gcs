@@ -183,24 +183,52 @@ Control {
         z: 100
         readonly property string attribution: tiles ? tiles.mapAttribution : ""
         readonly property string notice: tiles ? tiles.mapNotice : ""
+        readonly property string logo: tiles ? tiles.mapLogo : ""
+        readonly property bool hasText: creditsText.text !== ""
+
+        // the logo of a provider is as it is given: its height, and the room kept around it,
+        // 10 at the sides and above and 5 below, are set by its terms
+        readonly property real logoWidth: creditsLogo.visible ? creditsLogo.width + 20 : 0
+        readonly property real logoHeight: creditsLogo.visible ? creditsLogo.height + 15 : 0
+        readonly property real textHeight: hasText ? creditsText.height + Style.spacing : 0
 
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        width: creditsText.width + Style.spacing*2
-        height: creditsText.height + Style.spacing
-        visible: creditsText.text !== ""
+        width: (creditsLogo.visible ? logoWidth : Style.spacing) + (hasText ? creditsText.width + Style.spacing : 0)
+        height: Math.max(logoHeight, textHeight)
+        visible: creditsLogo.visible || hasText
         color: "#A0000000"
         radius: Style.spacing
 
+        Image {
+            id: creditsLogo
+            visible: credits.logo !== ""
+            x: 10
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 5
+            height: 18
+            width: implicitHeight > 0 ? Math.round(height*implicitWidth/implicitHeight) : 0
+            // drawn of the vector picture at the size shown
+            sourceSize.height: height
+            source: credits.logo ? "../icons/" + credits.logo + ".svg" : ""
+            Accessible.role: Accessible.Graphic
+            Accessible.name: "Google Maps"
+        }
+
         Text {
             id: creditsText
-            anchors.centerIn: parent
+            anchors.right: parent.right
+            anchors.rightMargin: Style.spacing
+            // in line with the letters of the logo; lines taller than it are in the middle
+            readonly property bool byLogo: creditsLogo.visible && credits.textHeight <= credits.logoHeight
+            anchors.verticalCenter: byLogo ? creditsLogo.verticalCenter : parent.verticalCenter
+            anchors.verticalCenterOffset: byLogo ? -1 : 0
             // two lines on a narrow map, the bottom bar keeps its place
             width: Math.min(implicitWidth, control.width*0.45)
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignRight
             textFormat: Text.StyledText
-            font: apx.font_narrow(Style.fontSize*0.7)
+            font: apx.font_narrow(Style.fontSize)
             color: "#fff"
             linkColor: "#9cf"
             text: {
