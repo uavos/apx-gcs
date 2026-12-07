@@ -98,15 +98,42 @@ RowLayout {
     readonly property var pluginPages: (typeof(groundControl) !== 'undefined' && groundControl.controlPages) ? groundControl.controlPages : []
     onPluginPagesChanged: updatePages()
     Component.onCompleted: updatePages()
+    // A page is known by its name and source. The rows of the pages already shown are kept:
+    // removing a row would destroy its loaded page with its state and move the current index.
+    function pageRow(name, source)
+    {
+        for(var i=0;i<pagesModel.count;++i){
+            var r = pagesModel.get(i)
+            if(r.source && r.source===source && r.name===name)
+                return i
+        }
+        return -1
+    }
     function updatePages()
     {
-        for(var i=pagesModel.count-1;i>=0;--i){
-            if(pagesModel.get(i).source)
-                pagesModel.remove(i)
-        }
+        var pages = []
         for(var j=0;j<pluginPages.length;++j){
             var p = pluginPages[j]
-            pagesModel.append({ "name": p.name, "mode": p.mode ? p.mode : "", "source": String(p.source) })
+            pages.push({ "name": String(p.name), "mode": p.mode ? String(p.mode) : "", "source": String(p.source) })
+        }
+        // rows of the pages which are not registered anymore (the built-in ones have no source)
+        for(var i=pagesModel.count-1;i>=0;--i){
+            var r = pagesModel.get(i)
+            if(!r.source)
+                continue
+            var found = false
+            for(var k=0;k<pages.length && !found;++k)
+                found = pages[k].source===r.source && pages[k].name===r.name
+            if(!found)
+                pagesModel.remove(i)
+        }
+        // new pages are appended, the known ones only get their mode updated
+        for(var n=0;n<pages.length;++n){
+            var row = pageRow(pages[n].name, pages[n].source)
+            if(row<0)
+                pagesModel.append(pages[n])
+            else if(pagesModel.get(row).mode!==pages[n].mode)
+                pagesModel.setProperty(row, "mode", pages[n].mode)
         }
     }
 }
