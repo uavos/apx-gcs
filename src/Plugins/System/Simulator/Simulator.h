@@ -58,6 +58,9 @@ public:
     static constexpr const char *fdm_executable{"apx-fdm"};
 
     // X-Plane plugin serves the default ports only, apx-fdm is limited by its kMaxUnits
+    // indexes of the SIL instances launched by the plugin and still running
+    QList<int> runningInstances() const;
+
     static constexpr const int max_instances_xplane{1};
     static constexpr const int max_instances_fdm{10};
 

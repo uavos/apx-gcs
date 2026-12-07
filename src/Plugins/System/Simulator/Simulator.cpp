@@ -96,6 +96,8 @@ Simulator::Simulator(Fact *parent)
                        Enum | PersistentValue);
     f_model->setIcon("airplane");
     userModelsDir().mkpath(".");
+    // the list is sorted by name, the first one is not the one to start with
+    f_model->setDefaultValue("S1C");
     updateModels();
 
     // the list follows the folders, so a model dropped into the user folder shows up at once
@@ -420,13 +422,26 @@ void Simulator::stopInstances()
     _instances.clear();
 }
 
+QList<int> Simulator::runningInstances() const
+{
+    QList<int> list;
+    for (int i = 0; i < _instances.size(); ++i) {
+        const auto p = _instances.at(i).process;
+        if (p && p->state() != QProcess::NotRunning)
+            list.append(i);
+    }
+    return list;
+}
+
 bool Simulator::isRunning() const
 {
     for (const auto &inst : _instances) {
         if (inst.process && inst.process->state() != QProcess::NotRunning)
             return true;
     }
-    return false;
+    // flight dynamics belongs to the session: it holds UDP ports and keeps
+    // the host awake even when no SIL node is left
+    return _fdm && _fdm->state() != QProcess::NotRunning;
 }
 
 void Simulator::updateState()
@@ -440,7 +455,7 @@ void Simulator::updateState()
 void Simulator::updateKeepAwake()
 {
 #if defined(Q_OS_MACOS)
-    const bool running = isRunning() || (_fdm && _fdm->state() != QProcess::NotRunning);
+    const bool running = isRunning();
     if (running) {
         if (_keep_awake && _keep_awake->state() != QProcess::NotRunning)
             return;
@@ -680,10 +695,15 @@ void Simulator::launchFdmAt(const QGeoCoordinate &p, double hdg)
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this,
             [this](int exitCode, QProcess::ExitStatus exitStatus) {
+                updateState();
                 if (_user_stop)
                     return;
                 apxMsgW() << tr("Flight dynamics stopped").append(":") << exitCode << exitStatus;
             });
+    connect(_fdm, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        apxMsgW() << tr("Flight dynamics").append(":") << _fdm->errorString() << error;
+        updateState();
+    });
 
     _fdm->setProgram(fdm_path);
     _fdm->setArguments(args);
@@ -694,7 +714,7 @@ void Simulator::launchFdmAt(const QGeoCoordinate &p, double hdg)
     qCDebug(SimLog) << "FDM" << fdm_path << args;
 
     _fdm->start();
-    updateKeepAwake();
+    updateState();
 }
 
 void Simulator::stopFdm()
@@ -710,7 +730,7 @@ void Simulator::stopFdm()
     }
     _fdm->deleteLater();
     _fdm = nullptr;
-    updateKeepAwake();
+    updateState();
 }
 
 void Simulator::launchShiva()

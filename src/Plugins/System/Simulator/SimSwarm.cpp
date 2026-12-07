@@ -190,8 +190,13 @@ void SimSwarm::sendToSims(const QByteArray &packet)
 
     // all local SIL instances: the master is configured as such and ignores
     // received bundles, so there is no need to know which instance it is
-    const auto instances = _sim->f_instances->value().toInt();
-    for (int i = 0; i < instances; ++i)
+    auto instances = _sim->runningInstances();
+    if (instances.isEmpty()) {
+        const auto cnt = _sim->f_instances->value().toInt();
+        for (int i = 0; i < cnt; ++i)
+            instances.append(i);
+    }
+    for (int i : instances)
         _udp.writeDatagram(frame, QHostAddress::LocalHost, Simulator::port_uplink(i));
 
     // sims on other computers
