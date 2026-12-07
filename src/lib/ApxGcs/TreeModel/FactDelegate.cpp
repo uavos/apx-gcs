@@ -213,7 +213,9 @@ void FactDelegate::setModelData(QWidget *editor,
         editor->setProperty(kConfirmedProperty, QVariant());
         const QVariant value = editor->property(property);
         if (index.data(Qt::EditRole).toString() == value.toString()) {
-            f->setValue(value);
+            // the editor holds the text as displayed, rounded to the precision
+            // of the fact: the stored value is written, not that text
+            f->setValue(f->value());
             return;
         }
     }
