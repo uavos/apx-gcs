@@ -141,13 +141,7 @@ ColumnLayout {
                 sourceComponent: Component {
                     ActionButton {
                         fact: modelData
-                        noFactTrigger: true
-                        onTriggered: {
-                            // move the focus away from the text editors to commit their values first
-                            menuPage.forceActiveFocus()
-                            modelData.trigger()
-                            menuPage.factButtonTriggered(modelData)
-                        }
+                        onTriggered: menuPage.factButtonTriggered(modelData)
                         active: fact?(fact.active||(fact.value?true:false)):false
                     }
                 }
