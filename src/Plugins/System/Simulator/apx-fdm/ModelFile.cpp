@@ -21,6 +21,7 @@
  */
 #include "ModelFile.h"
 
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -125,6 +126,46 @@ static std::vector<Field> fields_of(AircraftParams &p)
     };
 }
 
+static bool validate(const std::string &path, const AircraftParams &p)
+{
+    struct Check
+    {
+        const char *name;
+        double value;
+    };
+    std::vector<Check> checks{
+        {"mass", p.mass},
+        {"inertia (Ixx)", p.inertia.x},
+        {"inertia (Iyy)", p.inertia.y},
+        {"inertia (Izz)", p.inertia.z},
+        {"steer_fade_speed", p.steer_fade_speed},
+        {"slip_speed", p.slip_speed},
+    };
+    if (p.type == AircraftType::Helicopter) {
+        checks.push_back({"rotor_rpm_nominal", p.rotor.rpm_nominal});
+        checks.push_back({"rotor_rpm_tau", p.rotor.rpm_tau});
+    } else {
+        checks.push_back({"S", p.S});
+        checks.push_back({"b", p.b});
+        checks.push_back({"e", p.e});
+        checks.push_back({"stall_width", p.stall_width});
+        checks.push_back({"engine_tau", p.engine_tau});
+        if (!(p.prop_pitch_speed > 0.0)) {
+            // power limited propeller
+            checks.push_back({"thrust_static", p.thrust_static});
+            checks.push_back({"power", p.power});
+        }
+    }
+
+    bool ok = true;
+    for (const auto &i : checks) {
+        if (i.value > 0.0 && std::isfinite(i.value))
+            continue;
+        printf("model: %s: `%s` must be positive (%g)\n", path.c_str(), i.name, i.value);
+        ok = false;
+    }
+    return ok;
+}
 
 } // namespace
 
@@ -221,7 +262,7 @@ bool load_model(const std::string &path, AircraftParams &params)
             printf("model: %s:%d: unknown parameter `%s`\n", path.c_str(), lineno, name.c_str());
     }
 
-    return true;
+    return validate(path, params);
 }
 
 void dump_model(const AircraftParams &params)

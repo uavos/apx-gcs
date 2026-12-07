@@ -195,7 +195,7 @@ wheel              0.5 0 0.25  8e3 600  1 0   # x y z  k c  steerable brakes
 
 Values that are not listed keep their built-in defaults, so a file only has to
 describe what differs. `#` starts a comment, unknown names are reported and
-skipped, a malformed value stops the app. The three `wheel` lines are the nose
+skipped, a malformed value or a non-positive divisor (mass, inertia, wing area etc.) stops the app. The three `wheel` lines are the nose
 and the two main wheels, in that order.
 
 Use `--model-dump` to get the complete current model in the same format, which
