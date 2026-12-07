@@ -151,6 +151,7 @@ private:
         State state{Pending};
         int up{}; // zoom levels above the tile
         QByteArray data;
+        qint64 fresh{}; // [ms] since epoch the data is fresh until, 0 when its source says none
     };
     struct Job
     {
@@ -162,7 +163,12 @@ private:
     QHash<quint64, QList<quint64>> _flights;
     QHash<QNetworkReply *, quint64> _replies;
     // layer tiles fetched recently, empty for none there: several tiles are drawn of one above
-    QCache<quint64, QByteArray> _fetched;
+    struct Fetched
+    {
+        QByteArray data;
+        qint64 fresh; // [ms] since epoch, 0 when not said
+    };
+    QCache<quint64, Fetched> _fetched;
 
     // Maps in PMTiles files: each file is a provider of its own, named as the file.
     // Its tiles are read from the file, with no connection too, and not kept anywhere else.
@@ -190,7 +196,7 @@ private:
     void providerGone(const QString &provider);
 
     // a layer tile is there: for the tiles waiting for it
-    void layerLoaded(quint64 key, const QByteArray &data);
+    void layerLoaded(quint64 key, const QByteArray &data, qint64 fresh = 0);
 
     static quint64 layerKey(quint64 uid, int layer, int up);
     static int layerMap(quint64 key);
@@ -199,9 +205,9 @@ private:
     void request(quint64 uid);
     void ask(quint64 uid, int layer);
     void fetch(quint64 key);
-    void landed(quint64 uid, int layer, const QByteArray &data);
+    void landed(quint64 uid, int layer, const QByteArray &data, qint64 fresh = 0);
     void finish(quint64 uid);
-    void done(quint64 uid, const QByteArray &data);
+    void done(quint64 uid, const QByteArray &data, qint64 fresh = 0);
     void fail(quint64 uid, const QString &reason);
     void failed(quint64 uid, const QString &reason);
     void failFlight(quint64 key, const QString &reason);
@@ -249,7 +255,14 @@ private:
     int requestCount() { return _jobs.size(); }
 
     // tile on disk
-    bool readTile(quint64 uid, QByteArray *data);
+    // A tile kept is fresh for as long as its server said when it was fetched: the time is kept
+    // as the modification time of the tile file. One out of date is shown all the same, with
+    // no connection too, and fetched anew in the background where there is a connection.
+    bool readTile(quint64 uid, QByteArray *data, bool *stale = nullptr);
+    void refresh(quint64 uid);
+    QSet<quint64> _refreshing;            // tiles shown out of date, being fetched anew
+    QHash<quint64, qint64> _refreshTried; // [ms] since epoch, not tried again at once
+    static bool network(const TileMap &map) { return map.kind == TileMap::Esri || map.kind == TileMap::Google; }
 
     // Tiles are kept where the loader always kept them:
     //   maps/<provider>/<ProviderType>/<version>/<zoom>/<tile>.jpg
@@ -257,7 +270,7 @@ private:
     // and written to the version folder "0".
     QStringList mapVersions(int map);
     QHash<int, QStringList> _versions; // by map, as the folders are
-    void saveTile(quint64 uid, const QByteArray &data);
+    void saveTile(quint64 uid, const QByteArray &data, qint64 fresh);
 
 private slots:
     void secretChanged(QString name);

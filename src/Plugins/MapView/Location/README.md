@@ -54,6 +54,16 @@ plugins alike, where the loader always kept them:
 with no connection, in `Offline mode` and with no key too. Tiles kept by the versions before
 are shown as they are. Nothing is downloaded ahead of what is looked at.
 
+A tile of Esri and Google is fresh for as long as the server said when it was fetched (a day
+for Esri). One out of date is shown as it is kept, with no connection and in `Offline mode`
+too, and is fetched anew in the background where there is a connection: the next time it is
+looked at it is the new one.
+
+The time a tile is fresh until is kept as the modification time of its file, there is no list
+apart: a tile fetched now has a modification time ahead of now, a day for Esri. A tile kept by
+the versions before has the time it was downloaded there, so it is out of date and is fetched
+anew once when looked at with a connection.
+
 5 GB is kept for a provider, each provider apart. Over it, the tiles nobody looked at for the
 longest time are removed until there is room again. What tells is the access time of a tile
 file, set as the tile is shown from disk; the time a tile was downloaded is not looked at.

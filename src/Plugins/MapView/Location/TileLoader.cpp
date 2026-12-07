@@ -38,6 +38,9 @@
 #define TILE_LAYERS_MAX 4            // layers of a map
 #define TILE_FETCHED_MAX (32 * 1024) // [KB] layer tiles held in memory
 
+#define TILE_FRESH_DEFAULT (24 * 3600 * 1000LL) // [ms] a tile is fresh where its server says nothing
+#define TILE_REFRESH_PAUSE (10 * 60 * 1000)     // [ms] a tile out of date is not fetched anew more often
+
 #define CACHE_LIMIT 5120                  // [MB] tiles kept on disk for a provider
 #define CACHE_TRIM_WRITTEN (32 << 20)     // [bytes] a folder is looked over once that much was written
 #define CACHE_TRIM_STARTUP 5000           // [ms] after start
@@ -677,7 +680,7 @@ void TileLoader::sourceUp(int map)
 
 // tiles on disk: those looked at are kept and shown from there after, with no connection too
 
-bool TileLoader::readTile(quint64 uid, QByteArray *data)
+bool TileLoader::readTile(quint64 uid, QByteArray *data, bool *stale)
 {
     const int m = type(uid);
     const QString base = mapPath(m);
@@ -695,6 +698,11 @@ bool TileLoader::readTile(quint64 uid, QByteArray *data)
         if (!file.open(QIODevice::ReadOnly))
             continue;
         *data = file.readAll();
+        if (stale) {
+            // of a server: fresh until the time kept with the file
+            const auto until = file.fileTime(QFileDevice::FileModificationTime);
+            *stale = network(_maps.at(m)) && (!until.isValid() || until <= QDateTime::currentDateTime());
+        }
         // looked at now: what tells which tiles to keep when the limit is reached
         TileCache::looked(file);
         file.close();
@@ -718,7 +726,7 @@ QStringList TileLoader::mapVersions(int map)
     return *versions;
 }
 
-void TileLoader::saveTile(quint64 uid, const QByteArray &data)
+void TileLoader::saveTile(quint64 uid, const QByteArray &data, qint64 fresh)
 {
     const int m = type(uid);
     const QString version = QStringLiteral("0");
@@ -727,14 +735,31 @@ void TileLoader::saveTile(quint64 uid, const QByteArray &data)
         dir.mkpath(".");
 
     QFile file(dir.absoluteFilePath(basename(uid) + ".jpg"));
-    if (file.open(QIODevice::WriteOnly)) {
+    if (!file.open(QIODevice::WriteOnly))
+        return; // what is kept stays as it is
+    {
         file.write(data);
+        if (network(_maps.at(m))) {
+            // fresh until: kept as the modification time, once everything is written
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            file.flush();
+            file.setFileTime(QDateTime::fromMSecsSinceEpoch(fresh > now ? fresh : now + TILE_FRESH_DEFAULT),
+                             QFileDevice::FileModificationTime);
+        }
         file.close();
     }
 
     // the folder is there from now on
     if (!mapVersions(m).contains(version))
         _versions[m].prepend(version);
+
+    // the tile kept by a version before is replaced by this one, not kept beside it
+    const QString name = QString::number(level(uid)) + '/' + basename(uid) + ".jpg";
+    const auto versions = mapVersions(m);
+    for (const auto &other : versions) {
+        if (other != version)
+            QFile::remove(mapPath(m) + '/' + other + '/' + name);
+    }
 
     // held to the limit, looked over once in a while
     const auto &provider = _maps.at(m).provider;
@@ -746,17 +771,39 @@ void TileLoader::saveTile(quint64 uid, const QByteArray &data)
 
 void TileLoader::loadTile(quint64 uid)
 {
-    if (_jobs.contains(uid))
-        return;
-
     const int m = type(uid);
     if (m < _maps.size() && _maps.at(m).keeps()) {
         QByteArray data;
-        if (readTile(uid, &data)) {
+        bool stale = false;
+        if (readTile(uid, &data, &stale)) {
             emit tileLoaded(uid, data);
+            if (stale)
+                refresh(uid);
             return;
         }
     }
+    if (_jobs.contains(uid))
+        return;
+    request(uid);
+}
+
+void TileLoader::refresh(quint64 uid)
+{
+    // out of date: shown as it is kept, and fetched anew where the server can be asked
+    if (_refreshing.contains(uid) || _jobs.contains(uid))
+        return;
+    const auto &tmap = _maps.at(type(uid));
+    if (f_offline->value().toBool() || !locked(tmap).isEmpty())
+        return;
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (_refreshTried.size() > 100000)
+        _refreshTried.clear();
+    if (now - _refreshTried.value(uid) < TILE_REFRESH_PAUSE)
+        return;
+    _refreshTried.insert(uid, now);
+
+    _refreshing.insert(uid);
     request(uid);
 }
 
@@ -781,6 +828,7 @@ void TileLoader::abort()
         session.waiting.clear();
     }
     _flights.clear();
+    _refreshing.clear();
 
     const auto tiles = _jobs.keys();
     _jobs.clear();
@@ -866,9 +914,12 @@ void TileLoader::ask(quint64 uid, int layer)
     const auto key = layerKey(uid, layer, job->layers.at(layer).up);
 
     if (const auto held = _fetched.object(key)) {
-        const QByteArray data = *held;
-        landed(uid, layer, data);
-        return;
+        // one out of date is asked again
+        if (held->fresh == 0 || held->fresh > QDateTime::currentMSecsSinceEpoch()) {
+            const Fetched fetched = *held;
+            landed(uid, layer, fetched.data, fetched.fresh);
+            return;
+        }
     }
 
     // one fetch a layer tile, however many tiles wait for it
@@ -1048,12 +1099,20 @@ void TileLoader::fetched()
         return;
     }
 
+    // fresh for as long as the server says
+    qint64 fresh = 0;
+    static const QRegularExpression maxAge("max-age\\s*=\\s*(\\d+)",
+                                           QRegularExpression::CaseInsensitiveOption);
+    const auto age = maxAge.match(QString::fromLatin1(reply->rawHeader("Cache-Control")));
+    if (age.hasMatch())
+        fresh = QDateTime::currentMSecsSinceEpoch() + age.captured(1).toLongLong() * 1000;
+
     sourceUp(m);
-    _fetched.insert(key, new QByteArray(data), qMax(1, int(data.size() / 1024)));
+    _fetched.insert(key, new Fetched{data, fresh}, qMax(1, int(data.size() / 1024)));
 
     const auto tiles = _flights.take(key);
     for (auto uid : tiles)
-        landed(uid, layer, data);
+        landed(uid, layer, data, fresh);
 }
 
 void TileLoader::externalLoaded(quint64 key, QByteArray data)
@@ -1075,14 +1134,14 @@ void TileLoader::externalLoaded(quint64 key, QByteArray data)
     layerLoaded(key, data);
 }
 
-void TileLoader::layerLoaded(quint64 key, const QByteArray &data)
+void TileLoader::layerLoaded(quint64 key, const QByteArray &data, qint64 fresh)
 {
-    _fetched.insert(key, new QByteArray(data), qMax(1, int(data.size() / 1024)));
+    _fetched.insert(key, new Fetched{data, fresh}, qMax(1, int(data.size() / 1024)));
 
     const int layer = layerIndex(key);
     const auto tiles = _flights.take(key);
     for (auto uid : tiles)
-        landed(uid, layer, data);
+        landed(uid, layer, data, fresh);
 }
 
 void TileLoader::externalError(quint64 key, QString reason)
@@ -1097,7 +1156,7 @@ void TileLoader::externalError(quint64 key, QString reason)
     failFlight(key, reason);
 }
 
-void TileLoader::landed(quint64 uid, int layer, const QByteArray &data)
+void TileLoader::landed(quint64 uid, int layer, const QByteArray &data, qint64 fresh)
 {
     const auto job = _jobs.find(uid);
     if (job == _jobs.end())
@@ -1118,6 +1177,7 @@ void TileLoader::landed(quint64 uid, int layer, const QByteArray &data)
     } else {
         l.state = Layer::Ready;
         l.data = data;
+        l.fresh = fresh;
     }
 
     for (const auto &i : std::as_const(job->layers)) {
@@ -1141,25 +1201,28 @@ void TileLoader::finish(quint64 uid)
     // the base alone, as its source gave it
     bool plain = base.up == 0;
     QList<Piece> pieces;
+    qint64 fresh = 0; // the tile is fresh as long as every layer of it is
     for (const auto &layer : job.layers) {
         if (layer.state != Layer::Ready)
             continue;
         if (!pieces.isEmpty())
             plain = false;
         pieces.append({layer.data, layer.up});
+        if (layer.fresh > 0)
+            fresh = fresh > 0 ? qMin(fresh, layer.fresh) : layer.fresh;
     }
     if (plain) {
-        done(uid, base.data);
+        done(uid, base.data, fresh);
         return;
     }
 
     // the names over the base, a layer of the zoom above enlarged
     QtConcurrent::run(&TileLoader::compose, pieces, int(x(uid)), int(y(uid)))
-        .then(this, [this, uid](const QByteArray &data) {
+        .then(this, [this, uid, fresh](const QByteArray &data) {
             if (data.isEmpty())
                 failed(uid, tr("Not an image"));
             else
-                done(uid, data);
+                done(uid, data, fresh);
         });
 }
 
@@ -1195,13 +1258,14 @@ QByteArray TileLoader::compose(QList<Piece> pieces, int x, int y)
     return data;
 }
 
-void TileLoader::done(quint64 uid, const QByteArray &data)
+void TileLoader::done(quint64 uid, const QByteArray &data, qint64 fresh)
 {
+    _refreshing.remove(uid);
     emit tileLoaded(uid, data);
 
     const int m = type(uid);
     if (m < _maps.size() && _maps.at(m).keeps())
-        saveTile(uid, data);
+        saveTile(uid, data, fresh);
 }
 
 void TileLoader::fail(quint64 uid, const QString &reason)
@@ -1214,6 +1278,8 @@ void TileLoader::fail(quint64 uid, const QString &reason)
 
 void TileLoader::failed(quint64 uid, const QString &reason)
 {
+    // one fetched anew was shown as it is kept: nobody waits for it, as a rule
+    _refreshing.remove(uid);
     emit tileError(uid, reason);
 }
 
