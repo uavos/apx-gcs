@@ -709,6 +709,43 @@ void Traffic::onEnabledChanged()
         f_view3d->setValue(false); // close the 3D window
         clearAirspaces();
     }
+    updateRunning();
+}
+
+// a view that shows the traffic (the list, the radar, the 3D window) registers itself
+// while it is visible: the ADS-B requests and the prediction run only for somebody
+// looking. The airspaces are apart: selected, they are on the map whatever is open
+void Traffic::setViewer(const QString &id, bool on)
+{
+    if (on)
+        _viewers.insert(id);
+    else
+        _viewers.remove(id);
+    updateRunning();
+}
+
+void Traffic::updateRunning()
+{
+    bool run = f_enabled->value().toBool() && !_viewers.isEmpty();
+    if (run == _running)
+        return;
+    _running = run;
+    if (run) {
+        _adsbHoldMs = 0;
+        _adsbBackoffMs = 0;
+        if (_timer.isActive())
+            onTimer(); // the first request now
+    } else {
+        // nobody is looking: no requests, no aircraft on the map
+        abortReply(_adsbReply);
+        _aircraft->clear();
+        dropGone();
+        _adsbStatus.clear();
+        _reqDown = false;
+        updateOffline();
+        updateStatus();
+    }
+    emit runningChanged();
 }
 
 void Traffic::clearAirspaces()
@@ -865,11 +902,13 @@ void Traffic::onTimer()
         return;
     auto now = QDateTime::currentMSecsSinceEpoch();
 
-    // no replies for a while (errors, rate limit backoff): the positions are stale
-    _aircraft->dropStale(now - adsb_stale_ms);
-    dropGone();
-    if (now >= _adsbHoldMs)
-        requestAdsb();
+    if (_running) {
+        // no replies for a while (errors, rate limit backoff): the positions are stale
+        _aircraft->dropStale(now - adsb_stale_ms);
+        dropGone();
+        if (now >= _adsbHoldMs)
+            requestAdsb();
+    }
 
     // airspaces: the country file once (cache or download), the visible part on every move
     auto cc = countryCode(f_country);

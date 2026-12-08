@@ -60,6 +60,10 @@ class Traffic : public Fact
     Q_PROPERTY(double sepAltM READ sepAltM NOTIFY paramsChanged)
     Q_PROPERTY(double horizonS READ horizonS NOTIFY paramsChanged) // the time
     Q_PROPERTY(double radiusKm READ radiusKm NOTIFY paramsChanged) // the request radius
+    // the traffic is requested and processed only while a view shows it (the list, the
+    // radar, the 3D window): the views register themselves, the map alone does not keep
+    // it running; the airspaces are shown whenever selected
+    Q_PROPERTY(bool running READ running NOTIFY runningChanged)
 
 public:
     explicit Traffic(Fact *parent = nullptr);
@@ -102,6 +106,8 @@ public:
     double sepAltM() const;
     double horizonS() const;
     double radiusKm() const;
+    bool running() const { return _running; }
+    Q_INVOKABLE void setViewer(const QString &id, bool on);
 
     // map view center, used when the current unit has no position
     Q_INVOKABLE void setMapCenter(const QGeoCoordinate &c) { _mapCenter = c; }
@@ -116,6 +122,9 @@ private:
     QSortFilterProxyModel *_aircraftSorted;
     AirspaceModel *_airspaces;
     QObject *_window3d{nullptr};
+    QSet<QString> _viewers; // the views that show the traffic now (setViewer)
+    bool _running{false};   // ADS-B requested: enabled and a viewer (the timer runs with "use")
+    void updateRunning();
     double between(Fact *lo, Fact *hi) const; // the value at the level
     struct ManeuverClass classAt(const QString &code) const;
 
@@ -207,5 +216,6 @@ signals:
     void unitStateChanged();
     void paramsChanged(); // alertness, radius
     void useChanged();    // the "use" item was switched (the panel comes to front)
+    void runningChanged();
     void trafficUpdated(); // a complete ADS-B reply was merged into the model
 };
