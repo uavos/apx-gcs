@@ -45,53 +45,65 @@ static constexpr double kt_to_ms = 0.514444;
 static constexpr double own_dist_m = 25;
 
 // conflict prediction: the possible positions of every aircraft (a slice of its reach
-// volume) are computed for the instants of the horizon; an aircraft is a threat when
-// its possible positions come closer than the separation to ours
-static constexpr double sep_radius_m = 500; // the separation, horizontal
-static constexpr double sep_alt_m = 150;    // and vertical
-static constexpr double horizon_red_s = 30; // red this close (the horizon, f_horizon, is yellow)
-static constexpr double reach_step_s = 2;   // the conflict scan time step
-static constexpr double alt_unc_m = 50;     // altitude uncertainty (the sensors, the geoid)
-static constexpr double omega_cap = qDegreesToRadians(6.0); // turn rate cap, rad/s
-// radar display rings, m (red and yellow)
-static constexpr double alert_radius_m = 2000;
-static constexpr double prox_radius_m = 4000;
+// volume) are computed for the instants of the prediction time (the "time" item);
+// red: its possible positions come closer than the separation to ours at the same
+// instant, yellow: the reach volumes overlap at all (the timing apart).
+// The reach of a class (the bank of the turn, the vertical speed change) and the
+// separation are set for the alertness of 0 % and of 100 % (the menu), the "level"
+// interpolates between them
+// the menu defaults at 50 %: the conflict scan steps over the time, the altitude
+// uncertainty (the sensors, the geoid) and the turn rate cap
+static constexpr int reach_steps = 30;
+static constexpr double alt_unc_m = 50;
+static constexpr double omega_cap_deg = 6;
 
 // how far an aircraft can maneuver: the turn is limited by the bank angle
 // (omega = g tan(bank) / v, R = v^2 / (g tan(bank))) and the rate cap, the vertical
 // speed can change by dVs. A hover capable craft (disc) can go anywhere within its
-// speed (at least vMin), and so can one with an unknown track. The banks model the
-// plausible maneuvering of the class, not the airframe limits: wider makes the
-// prediction more conservative (more alerts)
+// speed (at least vMin), and so can one with an unknown track
 struct ManeuverClass
 {
     double bankDeg;
     double dVs;  // m/s
     bool disc;   // hover capable
     double vMin; // m/s, the floor of the speed assumed for the reach
+    // common to the classes, from the menu (classAt): the turn rate cap, deg/s, and the
+    // altitude uncertainty, m
+    double omegaCapDeg{omega_cap_deg};
+    double altUncM{alt_unc_m};
 };
 
-// by the ADS-B emitter category (see categoryInfo in TrafficModels.cpp)
-static ManeuverClass maneuverClass(const QString &c)
+// the classes by the ADS-B emitter category (see categoryInfo in TrafficModels.cpp) with
+// the bank and the vertical speed change at the alertness of 50 %: the menu defaults are
+// a quarter of them at 0 % and 1.75 of them at 100 %. The banks model the plausible
+// maneuvering of the class, not the airframe limits: wider makes the prediction more
+// conservative (more alerts). "own" is our own aircraft, "" the unknown category
+struct ClassDef
 {
-    static const QHash<QString, ManeuverClass> map{
-        {"A1", {30, 4, false, 0}},   // light
-        {"A2", {25, 6, false, 0}},   // small
-        {"A3", {15, 8, false, 0}},   // large
-        {"A4", {15, 8, false, 0}},   // high vortex
-        {"A5", {12, 8, false, 0}},   // heavy
-        {"A6", {45, 30, false, 0}},  // high performance
-        {"A7", {0, 8, true, 60}},    // rotorcraft
-        {"B1", {30, 3, false, 0}},   // glider
-        {"B2", {0, 3, true, 15}},    // lighter-than-air
-        {"B3", {0, 8, true, 15}},    // parachutist
-        {"B4", {25, 3, false, 0}},   // ultralight
-        {"B6", {0, 8, true, 40}},    // UAV
-        {"B7", {30, 100, false, 0}}, // space vehicle
-    };
-    return map.value(c, {20, 8, false, 0});
-}
-static constexpr ManeuverClass unit_class{30, 5, false, 0}; // our own aircraft
+    const char *code;
+    const char *title;
+    ManeuverClass mc;
+};
+static const ClassDef class_defs[] = {
+    {"own", "Own aircraft", {30, 5, false, 0}},
+    {"A1", "Light aircraft", {30, 4, false, 0}},
+    {"A2", "Small aircraft", {25, 6, false, 0}},
+    {"A3", "Large aircraft", {15, 8, false, 0}},
+    {"A4", "High vortex aircraft", {15, 8, false, 0}},
+    {"A5", "Heavy aircraft", {12, 8, false, 0}},
+    {"A6", "High performance", {45, 30, false, 0}},
+    {"A7", "Rotorcraft", {0, 8, true, 60}},
+    {"B1", "Glider", {30, 3, false, 0}},
+    {"B2", "Lighter-than-air", {0, 3, true, 15}},
+    {"B3", "Parachutist", {0, 8, true, 15}},
+    {"B4", "Ultralight", {25, 3, false, 0}},
+    {"B6", "UAV", {0, 8, true, 40}},
+    {"B7", "Space vehicle", {30, 100, false, 0}},
+    {"", "Unknown category", {20, 8, false, 0}},
+};
+static constexpr double alert_min_k = 0.25, alert_max_k = 1.75; // the menu defaults
+static constexpr double sep_radius_m = 500, sep_alt_m = 150;    // at 50 %
+static constexpr double bank_max_deg = 80; // the menu limit
 
 // the possible positions at time t: the horizontal ring (ENU m relative to the position
 // now) and the altitude band (m relative to the altitude now)
@@ -101,19 +113,21 @@ struct ReachSlice
     double lo{0}, hi{0};
 };
 
-// v m/s, track deg, vertical speed vs m/s. Fixed wing at constant speed: the turn at the
-// full rate for tau then straight traces the outer boundary on each side (Dubins), the
-// rear is closed by a chord (slightly wider than the true set). A hover capable craft,
-// or one that can turn all the way around within t, gets the full disc
+// v m/s, track deg, vertical speed vs m/s, the class limits (interpolated by the level).
+// Fixed wing at constant speed: the turn at the full rate for tau then straight traces
+// the outer boundary on each side (Dubins), the rear is closed by a chord (slightly
+// wider than the true set). A hover capable craft, or one that can turn all the way
+// around within t, gets the full disc
 static ReachSlice reachSlice(double v, double trackDeg, double vs, const ManeuverClass &mc, double t)
 {
     ReachSlice s;
-    s.lo = vs * t - (mc.dVs * t + alt_unc_m);
-    s.hi = vs * t + (mc.dVs * t + alt_unc_m);
+    double bank = qMin(mc.bankDeg, bank_max_deg);
+    s.lo = vs * t - (mc.dVs * t + mc.altUncM);
+    s.hi = vs * t + (mc.dVs * t + mc.altUncM);
     double vv = qMax(v, mc.vMin);
     double omega = mc.disc ? 0
-                           : qMin(omega_cap,
-                                  9.81 * std::tan(qDegreesToRadians(mc.bankDeg)) / qMax(vv, 1.0));
+                           : qMin(qDegreesToRadians(mc.omegaCapDeg),
+                                  9.81 * std::tan(qDegreesToRadians(bank)) / qMax(vv, 1.0));
     if (mc.disc || omega * t >= M_PI) {
         double r = vv * t;
         for (int i = 0; i < 12; ++i) {
@@ -198,23 +212,98 @@ static double ringGap(const QPolygonF &A, const QPolygonF &B, const QPointF &ob)
 // than the separation to the possible positions of the unit (a slice per scan step).
 // ageS is the age of the position when it could not be aligned to now (no track): the
 // aircraft has been moving that long already, its reach is taken that much later
-static double conflictTime(const QList<ReachSlice> &own, double rx, double ry, double dAlt,
-                           double v, double trackDeg, double vs, const ManeuverClass &mc,
-                           double ageS)
+// the convex hull of the points (Andrew monotone chain): the outline of a whole reach
+// volume for the overlap test, the slices are convex and the hull of them all is a
+// slightly wider outline of the union
+static QPolygonF convexHull(QList<QPointF> pts)
 {
-    for (int k = 0; k < own.size(); ++k) {
-        double t = k * reach_step_s;
+    if (pts.size() < 3)
+        return QPolygonF(pts);
+    std::sort(pts.begin(), pts.end(), [](const QPointF &a, const QPointF &b) {
+        return a.x() < b.x() || (a.x() == b.x() && a.y() < b.y());
+    });
+    auto cross = [](const QPointF &o, const QPointF &a, const QPointF &b) {
+        return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x());
+    };
+    QList<QPointF> h(2 * pts.size());
+    int k = 0;
+    for (int i = 0; i < pts.size(); ++i) {
+        while (k >= 2 && cross(h[k - 2], h[k - 1], pts[i]) <= 0)
+            k--;
+        h[k++] = pts[i];
+    }
+    for (int i = pts.size() - 2, t = k + 1; i >= 0; --i) {
+        while (k >= t && cross(h[k - 2], h[k - 1], pts[i]) <= 0)
+            k--;
+        h[k++] = pts[i];
+    }
+    h.resize(k - 1);
+    return QPolygonF(h);
+}
+
+// the whole reach volume of an aircraft over the time: the hull of its slices and the
+// altitude band they span
+struct ReachVolume
+{
+    QPolygonF hull;
+    double lo{0}, hi{0};
+};
+static ReachVolume reachVolumeOf(const QList<ReachSlice> &slices)
+{
+    ReachVolume v;
+    QList<QPointF> pts;
+    for (int i = 0; i < slices.size(); ++i) {
+        const auto &s = slices.at(i);
+        pts.append(s.ring.toList());
+        v.lo = i ? qMin(v.lo, s.lo) : s.lo;
+        v.hi = i ? qMax(v.hi, s.hi) : s.hi;
+    }
+    v.hull = convexHull(pts);
+    return v;
+}
+
+// the volumes overlap: closer than the separation somewhere, the timing apart (yellow)
+static bool volumesOverlap(const ReachVolume &own, const ReachVolume &ac, double rx, double ry,
+                           double dAlt, double sepR, double sepH)
+{
+    if (own.hull.isEmpty() || ac.hull.isEmpty())
+        return false;
+    if (ringGap(own.hull, ac.hull, QPointF(rx, ry)) >= sepR)
+        return false;
+    if (qIsNaN(dAlt))
+        return true;
+    double gap = qMax(own.lo - (dAlt + ac.hi), (dAlt + ac.lo) - own.hi);
+    return gap < sepH;
+}
+
+// the first instant of the time when the possible positions of the aircraft (at rx, ry
+// east/north m and dAlt m above the unit, NaN counts as the same altitude) come closer
+// than the separation (sepR, sepH) to the possible positions of the unit (the own slices,
+// stepS apart). ageS is the age of the position when it could not be aligned to now (no
+// track): the reach of the aircraft is taken that much later. All the slices of the
+// aircraft are returned in acSlices (the overlap test)
+static double conflictTime(const QList<ReachSlice> &own, double stepS, double rx, double ry,
+                           double dAlt, double v, double trackDeg, double vs,
+                           const ManeuverClass &mc, double ageS, double sepR, double sepH,
+                           QList<ReachSlice> &acSlices)
+{
+    double tau = qInf();
+    for (int i = 0; i < own.size(); ++i) {
+        double t = i * stepS;
         auto s = reachSlice(v, trackDeg, vs, mc, t + ageS);
-        if (ringGap(own.at(k).ring, s.ring, QPointF(rx, ry)) >= sep_radius_m)
+        acSlices.append(s);
+        if (!qIsInf(tau))
+            continue; // the rest of the slices for the volume only
+        if (ringGap(own.at(i).ring, s.ring, QPointF(rx, ry)) >= sepR)
             continue;
         if (!qIsNaN(dAlt)) {
-            double gap = qMax((own.at(k).lo - (dAlt + s.hi)), ((dAlt + s.lo) - own.at(k).hi));
-            if (gap >= sep_alt_m)
+            double gap = qMax((own.at(i).lo - (dAlt + s.hi)), ((dAlt + s.lo) - own.at(i).hi));
+            if (gap >= sepH)
                 continue;
         }
-        return t;
+        tau = t;
     }
-    return qInf();
+    return tau;
 }
 
 // readsb style traffic around a point, no key
@@ -311,19 +400,6 @@ Traffic::Traffic(Fact *parent)
     f_radius->setUnits("km");
     f_radius->setDefaultValue(100);
 
-    f_horizon = new Fact(this,
-                         "horizon",
-                         tr("Horizon"),
-                         tr("Conflict prediction time, yellow within it"),
-                         Int | PersistentValue,
-                         "timer-sand");
-    f_horizon->setMin(10);
-    f_horizon->setMax(600);
-    f_horizon->setUnits("s");
-    f_horizon->setDefaultValue(60);
-    connect(f_horizon, &Fact::valueChanged, this, &Traffic::paramsChanged);
-    connect(f_radius, &Fact::valueChanged, this, &Traffic::paramsChanged);
-
     f_country = new Fact(this,
                          "country",
                          tr("Airspaces"),
@@ -344,14 +420,117 @@ Traffic::Traffic(Fact *parent)
                         "video-3d");
     f_view3d->setDefaultValue(false);
 
-    f_cache = new Fact(this,
-                       "cache",
-                       tr("Cache size"),
-                       tr("Airspaces files on disk"),
-                       NoFlags,
-                       "database");
-    connect(this, &Fact::triggered, this, &Traffic::updateCacheInfo);
-    connect(&_cacheInfoWatcher, &QFutureWatcherBase::finished, this, &Traffic::cacheInfoReady);
+    // the collisions menu: the prediction time and the alertness, the alertness a
+    // submenu with the level and the parameters at 0 % and at 100 % (every class)
+    f_collisions = new Fact(this,
+                            "collisions",
+                            tr("Collisions"),
+                            tr("Conflict prediction"),
+                            Group,
+                            "shield-airplane");
+    f_time = new Fact(f_collisions,
+                      "time",
+                      tr("Time"),
+                      tr("The collision is predicted this far ahead"),
+                      Int | PersistentValue,
+                      "timer-sand");
+    f_time->setMin(10);
+    f_time->setMax(600);
+    f_time->setUnits("s");
+    f_time->setDefaultValue(60);
+    f_steps = new Fact(f_collisions,
+                       "steps",
+                       tr("Steps"),
+                       tr("How many instants of the time are checked"),
+                       Int | PersistentValue,
+                       "dots-horizontal");
+    f_steps->setMin(5);
+    f_steps->setMax(120);
+    f_steps->setDefaultValue(reach_steps);
+    // the level is the value of the item itself, edited on the row; the row opens the
+    // submenu with the parameter sets at 0 % and at 100 %
+    f_alertness = new Fact(f_collisions,
+                           "alertness",
+                           tr("Alertness"),
+                           tr("0% certain risks only, 100% every possibility"),
+                           Int | PersistentValue,
+                           "shield-alert");
+    f_alertness->setMin(0);
+    f_alertness->setMax(100);
+    f_alertness->setUnits("%");
+    f_alertness->setDefaultValue(50);
+    for (int end = 0; end < 2; ++end) {
+        // not "min"/"max": a child named as a property of the parent (its limits) breaks it
+        auto g = new Fact(f_alertness,
+                          end ? "at100" : "at0",
+                          end ? tr("At 100%") : tr("At 0%"),
+                          end ? tr("The widest reach and separation, every possibility")
+                              : tr("The narrowest reach and separation, the certain only"),
+                          Group,
+                          end ? "shield-plus" : "shield-outline");
+        double k = end ? alert_max_k : alert_min_k;
+        auto f = new Fact(g, "sep", tr("Separation"), tr("Horizontal distance to keep"), Int | PersistentValue, "arrow-expand-horizontal");
+        f->setMin(50);
+        f->setMax(10000);
+        f->setUnits("m");
+        f->setDefaultValue(qRound(sep_radius_m * k));
+        _sep[end] = f;
+        f = new Fact(g, "vsep", tr("Vertical separation"), tr("Vertical distance to keep"), Int | PersistentValue, "arrow-expand-vertical");
+        f->setMin(20);
+        f->setMax(2000);
+        f->setUnits("m");
+        f->setDefaultValue(qRound(sep_alt_m * k));
+        _vsep[end] = f;
+        f = new Fact(g, "turn", tr("Turn rate cap"), tr("No aircraft is assumed to turn faster"), Float | PersistentValue, "rotate-right");
+        f->setMin(0.5);
+        f->setMax(45);
+        f->setPrecision(1);
+        f->setUnits("deg/s");
+        f->setDefaultValue(omega_cap_deg * k);
+        _turn[end] = f;
+        f = new Fact(g, "altunc", tr("Altitude uncertainty"), tr("Added to the altitude band of every aircraft"), Int | PersistentValue, "arrow-expand-up");
+        f->setMin(0);
+        f->setMax(1000);
+        f->setUnits("m");
+        f->setDefaultValue(qRound(alt_unc_m * k));
+        _altunc[end] = f;
+        for (const auto &c : class_defs) {
+            QString code = c.code;
+            QString name = code.isEmpty() ? "unknown" : code.toLower();
+            QString title = tr(c.title);
+            if (!c.mc.disc) {
+                f = new Fact(g, name + "_bank", title + ": " + tr("bank"),
+                             tr("The bank of a turn the aircraft may make"), Int | PersistentValue, "airplane");
+                f->setMin(0);
+                f->setMax(bank_max_deg);
+                f->setUnits("deg");
+                f->setDefaultValue(qRound(c.mc.bankDeg * k));
+                _bank[end].insert(code, f);
+            } else {
+                f = new Fact(g, name + "_vmin", title + ": " + tr("speed"),
+                             tr("The speed it can move at whatever it reports (hovering)"), Int | PersistentValue, "speedometer");
+                f->setMin(0);
+                f->setMax(200);
+                f->setUnits("m/s");
+                f->setDefaultValue(qRound(c.mc.vMin * k));
+                _vmin[end].insert(code, f);
+            }
+            f = new Fact(g, name + "_vs", title + ": " + tr("climb"),
+                         tr("The change of the vertical speed the aircraft may make"), Float | PersistentValue, "arrow-up-down");
+            f->setMin(0);
+            f->setMax(200);
+            f->setPrecision(1);
+            f->setUnits("m/s");
+            f->setDefaultValue(c.mc.dVs * k);
+            _vs[end].insert(code, f);
+        }
+    }
+    connect(f_time, &Fact::valueChanged, this, &Traffic::paramsChanged);
+    connect(f_steps, &Fact::valueChanged, this, &Traffic::paramsChanged);
+    connect(f_alertness, &Fact::valueChanged, this, &Traffic::paramsChanged);
+    connect(f_radius, &Fact::valueChanged, this, &Traffic::paramsChanged);
+
+
 
     _aircraft = new AircraftModel(this);
     _aircraftSorted = new QSortFilterProxyModel(this);
@@ -388,9 +567,9 @@ Traffic::Traffic(Fact *parent)
         onReachabilityChanged();
     }
 
-    loadQml("qrc:/" PLUGIN_NAME "/TrafficPlugin.qml");      // traffic list, instruments panel
+    loadQml("qrc:/" PLUGIN_NAME "/TrafficPlugin.qml");      // the list, instruments panel
+    loadQml("qrc:/" PLUGIN_NAME "/TrafficRadarPlugin.qml"); // the radar, instruments panel
     loadQml("qrc:/" PLUGIN_NAME "/TrafficMapLayer.qml");    // aircraft and airspaces on the map
-    loadQml("qrc:/" PLUGIN_NAME "/TrafficRadarPlugin.qml"); // radar widget, main layout
 
     // 3D traffic window, visibility follows f_view3d (as the Ats RSSI window)
     QVariantMap opts;
@@ -513,6 +692,7 @@ void Traffic::onEnabledChanged()
 {
     bool v = f_enabled->value().toBool();
     setActive(v);
+    emit useChanged();
     // a blocked airspaces download is retried on restart only: the full list is back
     if (_atcBlocked)
         f_country->setEnumStrings(countries());
@@ -522,20 +702,13 @@ void Traffic::onEnabledChanged()
         _adsbHoldMs = 0;
         _adsbBackoffMs = 0;
         updateOffline();
-        onTimer();
         _timer.start();
-        return;
+        onTimer();
+    } else {
+        _timer.stop();
+        f_view3d->setValue(false); // close the 3D window
+        clearAirspaces();
     }
-    _timer.stop();
-    abortReply(_adsbReply);
-    _aircraft->clear();
-    dropGone();
-    f_view3d->setValue(false); // close the 3D window
-    clearAirspaces();
-    _adsbStatus.clear();
-    _reqDown = false;
-    updateOffline();
-    updateStatus();
 }
 
 void Traffic::clearAirspaces()
@@ -565,33 +738,51 @@ QGeoCoordinate Traffic::origin() const
     return _mapCenter;
 }
 
-double Traffic::alertRadiusM()
+// the level between the 0 % and the 100 % sets of the menu, linear
+double Traffic::between(Fact *lo, Fact *hi) const
 {
-    return alert_radius_m;
+    double a = lo ? lo->value().toDouble() : 0, b = hi ? hi->value().toDouble() : 0;
+    return a + (b - a) * alertLevel() / 100.0;
 }
-double Traffic::proxRadiusM()
+int Traffic::alertLevel() const
 {
-    return prox_radius_m;
+    return f_alertness ? qBound(0, f_alertness->value().toInt(), 100) : 50; // read before the construction too
 }
-double Traffic::sepRadiusM()
+double Traffic::sepRadiusM() const
 {
-    return sep_radius_m;
+    return between(_sep[0], _sep[1]);
 }
-double Traffic::sepAltM()
+double Traffic::sepAltM() const
 {
-    return sep_alt_m;
+    return between(_vsep[0], _vsep[1]);
 }
 double Traffic::horizonS() const
 {
-    return f_horizon->value().toDouble();
+    return f_time ? f_time->value().toDouble() : 60;
 }
-double Traffic::horizonRedS() const
+// the class of an aircraft category ("own" is the unit) at the level
+ManeuverClass Traffic::classAt(const QString &code) const
 {
-    return qMin(horizon_red_s, horizonS());
+    for (const auto &c : class_defs) {
+        if (code != QLatin1String(c.code))
+            continue;
+        ManeuverClass mc = c.mc;
+        mc.bankDeg = mc.disc ? 0 : between(_bank[0].value(code), _bank[1].value(code));
+        mc.vMin = mc.disc ? between(_vmin[0].value(code), _vmin[1].value(code)) : 0;
+        mc.dVs = between(_vs[0].value(code), _vs[1].value(code));
+        mc.omegaCapDeg = between(_turn[0], _turn[1]);
+        mc.altUncM = between(_altunc[0], _altunc[1]);
+        return mc;
+    }
+    return code.isEmpty() ? ManeuverClass{20, 8, false, 0} : classAt(QString()); // unknown
+}
+int Traffic::steps() const
+{
+    return f_steps ? qBound(5, f_steps->value().toInt(), 120) : reach_steps;
 }
 double Traffic::radiusKm() const
 {
-    return f_radius->value().toDouble();
+    return f_radius ? f_radius->value().toDouble() : 100;
 }
 
 QVariantList Traffic::reachVolume(const QString &hex) const
@@ -604,7 +795,7 @@ QVariantList Traffic::reachVolume(const QString &hex) const
         v = _unit.spdMs;
         trk = _unit.crsDeg;
         vs = _unit.vsMs;
-        mc = unit_class;
+        mc = classAt("own");
     } else {
         auto a = _aircraft->get(hex);
         if (!a || a->onGround)
@@ -612,12 +803,12 @@ QVariantList Traffic::reachVolume(const QString &hex) const
         v = a->gsKt * kt_to_ms;
         trk = a->track;
         vs = a->vsMs;
-        mc = maneuverClass(a->category);
+        mc = classAt(a->category);
         if (!a->trackValid)
             mc.disc = true; // the direction is unknown
     }
     QVariantList out;
-    const double T = horizonS(), step = T / 10; // 11 slices whatever the horizon
+    const double T = horizonS(), step = T / 10; // 11 slices whatever the time
     for (double t = 0; t <= T + 0.1; t += step) {
         auto s = reachSlice(v, trk, vs, mc, t);
         QVariantList ring;
@@ -677,7 +868,6 @@ void Traffic::onTimer()
     // no replies for a while (errors, rate limit backoff): the positions are stale
     _aircraft->dropStale(now - adsb_stale_ms);
     dropGone();
-
     if (now >= _adsbHoldMs)
         requestAdsb();
 
@@ -752,11 +942,17 @@ void Traffic::onAdsbReply()
     auto now = QDateTime::currentMSecsSinceEpoch();
     // the possible positions of the unit over the horizon, one slice per scan step
     QList<ReachSlice> ownSlices;
-    const double T = horizonS(), redT = horizonRedS();
+    const double T = horizonS();
+    const double sepR = sepRadiusM(), sepH = sepAltM();
+    const int n = steps();
+    const double stepS = T / n;
     if (unit.valid) {
-        for (double t = 0; t <= T + 0.1; t += reach_step_s)
-            ownSlices.append(reachSlice(unit.spdMs, unit.crsDeg, unit.vsMs, unit_class, t));
+        auto mc = classAt("own");
+        for (int i = 0; i <= n; ++i)
+            ownSlices.append(reachSlice(unit.spdMs, unit.crsDeg, unit.vsMs, mc, i * stepS));
     }
+    const ReachVolume ownVolume = reachVolumeOf(ownSlices);
+    QHash<QString, ManeuverClass> classes; // the classes at the level, by the category
 
     QList<Aircraft> list;
     for (const auto &v : ac) {
@@ -839,16 +1035,23 @@ void Traffic::onAdsbReply()
         // the alerts are relative to the unit only: none with the map center as the origin.
         // The conflict time: the first instant when the possible positions of the aircraft
         // (its reach slice by the maneuver class) come closer than the separation to ours
+        // red: a conflict within the time, yellow: the reach volumes overlap (the timing
+        // apart: a conflict if either were earlier or later)
         if (!unit.valid || a.own || a.onGround) {
             a.tauS = qInf();
             a.level = 0;
         } else {
-            auto mc = maneuverClass(a.category);
+            if (!classes.contains(a.category))
+                classes.insert(a.category, classAt(a.category));
+            auto mc = classes.value(a.category);
             if (!a.trackValid)
                 mc.disc = true; // the direction is unknown
-            a.tauS = conflictTime(ownSlices, rx, ry, a.dAltM, a.gsKt * kt_to_ms, a.track, a.vsMs, mc,
-                                  a.posAgeS);
-            a.level = a.tauS <= redT ? 2 : a.tauS <= T ? 1 : 0;
+            QList<ReachSlice> acSlices;
+            a.tauS = conflictTime(ownSlices, stepS, rx, ry, a.dAltM, a.gsKt * kt_to_ms, a.track,
+                                  a.vsMs, mc, a.posAgeS, sepR, sepH, acSlices);
+            a.level = !qIsInf(a.tauS) ? 2
+                      : volumesOverlap(ownVolume, reachVolumeOf(acSlices), rx, ry, a.dAltM, sepR, sepH) ? 1
+                                                                                                        : 0;
         }
         list.append(a);
     }
@@ -1079,38 +1282,6 @@ void Traffic::onAtcParsed()
                                .arg(_atcAll.size()).arg(_atcShown.size()));
     }
     updateStatus();
-    updateCacheInfo(); // a new file may have been kept
-}
-
-// cache on disk (as TileLoader::updateCacheInfo)
-
-void Traffic::updateCacheInfo()
-{
-    if (_cacheInfoWatcher.isRunning()) {
-        _cacheInfoDirty = true; // restart when finished
-        return;
-    }
-    _cacheInfoDirty = false;
-    const auto path = cachePath();
-    _cacheInfoWatcher.setFuture(QtConcurrent::run([path]() {
-        quint64 size = 0;
-        uint cnt = 0;
-        QDirIterator it(path, QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            it.next();
-            size += it.fileInfo().size();
-            cnt++;
-        }
-        return QPair<quint64, uint>(size, cnt);
-    }));
-}
-
-void Traffic::cacheInfoReady()
-{
-    const auto r = _cacheInfoWatcher.result();
-    f_cache->setValue(QString("%1 (%2 MB)").arg(r.second).arg(r.first / (1024 * 1024)));
-    if (_cacheInfoDirty)
-        updateCacheInfo();
 }
 
 // the model gets the airspaces within 1.5 radius of the origin,

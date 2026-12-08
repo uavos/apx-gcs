@@ -53,25 +53,34 @@ class Traffic : public Fact
     Q_PROPERTY(bool unitOrigin READ unitOrigin NOTIFY unitStateChanged)
     Q_PROPERTY(double unitAltM READ unitAltM NOTIFY unitStateChanged)
     Q_PROPERTY(QString unitAltSrc READ unitAltSrc NOTIFY unitStateChanged)
-    // alert zones radius around the unit, m (red and yellow, radar rings)
-    Q_PROPERTY(double alertRadiusM READ alertRadiusM CONSTANT)
-    Q_PROPERTY(double proxRadiusM READ proxRadiusM CONSTANT)
-    // conflict parameters: two aircraft possible positions closer than the separation
-    // within the horizon (red) or the full horizon (yellow), see reachSlice in Traffic.cpp
-    Q_PROPERTY(double sepRadiusM READ sepRadiusM CONSTANT)
-    Q_PROPERTY(double sepAltM READ sepAltM CONSTANT)
-    Q_PROPERTY(double horizonS READ horizonS NOTIFY paramsChanged)
-    Q_PROPERTY(double horizonRedS READ horizonRedS NOTIFY paramsChanged)
+    // the conflict parameters at the alertness level (the collisions menu): red is a
+    // conflict within the time, yellow an overlap of the reach volumes
+    Q_PROPERTY(int alertLevel READ alertLevel NOTIFY paramsChanged)
+    Q_PROPERTY(double sepRadiusM READ sepRadiusM NOTIFY paramsChanged)
+    Q_PROPERTY(double sepAltM READ sepAltM NOTIFY paramsChanged)
+    Q_PROPERTY(double horizonS READ horizonS NOTIFY paramsChanged) // the time
     Q_PROPERTY(double radiusKm READ radiusKm NOTIFY paramsChanged) // the request radius
 
 public:
     explicit Traffic(Fact *parent = nullptr);
 
-    Fact *f_enabled;
-    Fact *f_radius;
+    Fact *f_enabled{nullptr};
+    Fact *f_radius{nullptr};
     Fact *f_country; // airspaces country code, empty is off
-    Fact *f_cache;   // airspaces files on disk (info)
-    Fact *f_horizon; // conflict prediction time, s
+    // the collisions menu: the time, the alertness level and the parameter sets at 0 %
+    // and at 100 % (the separation and the per class bank and climb), see Traffic.cpp
+    Fact *f_collisions{nullptr};
+    Fact *f_time{nullptr};
+    Fact *f_steps{nullptr};
+    Fact *f_alertness{nullptr}; // the level, with the sets as its children
+    Fact *_sep[2]{};
+    Fact *_vsep[2]{};
+    QHash<QString, Fact *> _bank[2];
+    QHash<QString, Fact *> _vs[2];
+    QHash<QString, Fact *> _vmin[2]; // the hover capable classes
+    Fact *_turn[2]{};
+    Fact *_altunc[2]{};
+    int steps() const;
     Fact *f_view3d;  // 3D traffic window on/off
 
     QAbstractListModel *aircraft() const { return _aircraft; }
@@ -88,12 +97,10 @@ public:
     bool unitOrigin() const { return _unit.valid; }
     double unitAltM() const { return _unit.altM; }
     QString unitAltSrc() const;
-    static double alertRadiusM();
-    static double proxRadiusM();
-    static double sepRadiusM();
-    static double sepAltM();
+    int alertLevel() const;
+    double sepRadiusM() const;
+    double sepAltM() const;
     double horizonS() const;
-    double horizonRedS() const;
     double radiusKm() const;
 
     // map view center, used when the current unit has no position
@@ -109,6 +116,8 @@ private:
     QSortFilterProxyModel *_aircraftSorted;
     AirspaceModel *_airspaces;
     QObject *_window3d{nullptr};
+    double between(Fact *lo, Fact *hi) const; // the value at the level
+    struct ManeuverClass classAt(const QString &code) const;
 
     QNetworkAccessManager _net;
     QTimer _timer;
@@ -138,12 +147,6 @@ private:
     {
         return QStringList({cachePath(), "openaip", cc + ".geojson"}).join('/');
     }
-    // cache statistics, computed in a worker thread
-    QFutureWatcher<QPair<quint64, uint>> _cacheInfoWatcher;
-    bool _cacheInfoDirty{};
-    void updateCacheInfo();
-    void cacheInfoReady();
-
     void filterAirspaces(bool force = false);
     void clearAirspaces();
     void updateCountryDescr();
@@ -202,6 +205,7 @@ signals:
     void selectedChanged();
     void highlightedChanged();
     void unitStateChanged();
-    void paramsChanged(); // horizon, radius
+    void paramsChanged(); // alertness, radius
+    void useChanged();    // the "use" item was switched (the panel comes to front)
     void trafficUpdated(); // a complete ADS-B reply was merged into the model
 };
