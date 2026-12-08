@@ -389,11 +389,14 @@ void FactTreeModel::updateTimerTimeout()
             continue;
         if (!expandedFacts.contains(f))
             continue;
+        // the indexes of the group rows are built here: taking them from the
+        // cells shown so far gives nothing when the first or the last row was
+        // never on screen, e.g. hidden by the search filter
+        const int last = f->size() - 1;
         for (auto col : updateHash.values(f)) {
-            QModelIndex index1 = factIndex(f->child(0), col);
-            QModelIndex index2 = factIndex(f->child(f->size() - 1), col);
-            if (index1.isValid() && index2.isValid())
-                emit dataChanged(index1, index2, QVector<int>() << Qt::DisplayRole);
+            emit dataChanged(createIndex(0, col, f->child(0)),
+                             createIndex(last, col, f->child(last)),
+                             QVector<int>() << Qt::DisplayRole);
             //qDebug()<<f->path();
         }
     }

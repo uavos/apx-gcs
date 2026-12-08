@@ -66,6 +66,8 @@ public:
     Q_INVOKABLE static QObject *loadQml(const QString &qmlFile, const QVariantMap &opts);
     // read a text file (path, file:// or qrc: url), empty string when missing
     Q_INVOKABLE static QString loadText(const QString &fileName);
+    // append a line to a text file (path or file:// url), creates the directories
+    Q_INVOKABLE static bool appendText(const QString &fileName, const QString &line);
 
     template<class T>
     static T propertyValue(const QString &path)
@@ -91,6 +93,10 @@ public:
 
     static bool loaded() { return _instance->_loaded; }
 
+    // Files given on the command line were passed to the instance which
+    // is already running: this instance is not initialized and must exit.
+    bool filesForwarded() const { return _filesForwarded; }
+
 public:
     AppEngine *engine() const;
 
@@ -106,18 +112,23 @@ public:
 
     QString lang() const;
 
+public slots:
+    void openFiles(const QStringList &fileNames);
+
 protected:
+    bool event(QEvent *e) override;
+
     AppRoot *f_apx;
 
     virtual void loadFonts();
     virtual void loadServices();
 
-    AppEngine *m_engine;
+    AppEngine *m_engine{};
     QQuickWindow *m_window;
     double m_scale;
-    AppNotify *m_appNotify;
-    AppNotifyListModel *m_notifyModel;
-    AppLog *m_appLog;
+    AppNotify *m_appNotify{};
+    AppNotifyListModel *m_notifyModel{};
+    AppLog *m_appLog{};
     AppPrefs *m_prefs;
     QString m_lang;
 
@@ -133,6 +144,12 @@ private:
     AppInstances *appInstances;
 
     bool _loaded{};
+
+    // files requested to open by the system or by another instance,
+    // kept until the application is loaded
+    QStringList _openFiles;
+    bool _filesForwarded{};
+    void openPendingFiles();
 
     void loadTranslations();
     void loadTranslator(const QString &fileName);
@@ -157,6 +174,9 @@ public slots:
 
 signals:
     void loadingFinished();
+
+    // a file to open (import), emitted when the application is loaded
+    void fileOpenRequest(QString fileName);
     void uiComponentLoaded(QString name, QJSValue object);
 
     void visibilityChanged(QWindow::Visibility visibility);

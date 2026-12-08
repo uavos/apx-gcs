@@ -19,6 +19,9 @@ GroundControl {
     // nodes button, controls group and choke in the commands panel
     hiddenItems: ["nodes", "controls", "choke"]
 
+    // the checklist opens itself when the unit enters TAXI
+    checklistAuto: true
+
     // plugins switched off at startup
     readonly property var disabledPlugins: [
         "signals",          // realtime chart
@@ -47,13 +50,39 @@ GroundControl {
     // menu entries and settings hidden from the user
     readonly property var hiddenFacts: [
         apx.sysmenu.child("windows"),
-        apx.sysmenu.child("fleet"),
         apx.windows,
-        apx.fleet,
         apx.settings.application.child("plugins"),
         apx.settings.application.child("appupdate"),
         apx.sysmenu.child("app").child("update"),
     ]
+
+    // unit menu entries hidden from the user, for every unit incl. discovered later
+    readonly property var hiddenUnitFacts: ["mandala", "nodes"]
+
+    function hideUnitFacts(unit) {
+        for (var i = 0; i < hiddenUnitFacts.length; ++i) {
+            var f = unit.child(hiddenUnitFacts[i])
+            if (f)
+                f.visible = false
+        }
+    }
+
+    Connections {
+        target: apx.fleet
+        function onUnitRegistered(unit) { hideUnitFacts(unit) }
+    }
+
+    // Fleet menu lists proxies of the current unit facts, which do not follow
+    // the visibility of the originals and are recreated on every unit change
+    readonly property var unitMenu: apx.sysmenu.child("fleet").child("unit")
+
+    Connections {
+        target: unitMenu
+        function onItemInserted(item) {
+            if (hiddenUnitFacts.indexOf(item.name) >= 0)
+                item.visible = false
+        }
+    }
 
     Component.onCompleted: {
         var plugins = apx.settings.application.child("plugins")
@@ -81,5 +110,8 @@ GroundControl {
             if (hiddenFacts[k])
                 hiddenFacts[k].visible = false
         }
+        for (var u = 0; u < apx.fleet.size; ++u)
+            hideUnitFacts(apx.fleet.child(u))
+        hideUnitFacts(unitMenu)
     }
 }
