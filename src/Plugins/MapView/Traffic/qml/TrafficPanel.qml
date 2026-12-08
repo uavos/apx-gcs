@@ -30,6 +30,11 @@ import Apx.Application
 AppPlugin {
     id: plugin
 
+    // the size follows the instruments stack: a panel shown by the saved settings at
+    // startup (the stack has no size yet) would otherwise stay 0x0
+    width: parent ? parent.width : 0
+    height: parent ? parent.height : 0
+
     uiComponent: "main"
     onConfigure: trafficSync(false)
 
