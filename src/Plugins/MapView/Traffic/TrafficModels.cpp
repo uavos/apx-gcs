@@ -152,8 +152,9 @@ QVariant AircraftModel::data(const QModelIndex &index, int role) const
     case SeenRole:
         return a.seenMs;
     case SortKeyRole:
-        // the threats by the conflict time (distance breaks the ties), the rest by distance
-        return qIsInf(a.tauS) ? 1e6 + a.distKm : a.tauS + a.distKm * 1e-4;
+        // the red by the conflict time (distance breaks the ties), then the yellow
+        // (the volumes overlap) by distance, then the rest by distance
+        return !qIsInf(a.tauS) ? a.tauS + a.distKm * 1e-4 : (a.level ? 1e5 : 1e6) + a.distKm;
     }
     return {};
 }

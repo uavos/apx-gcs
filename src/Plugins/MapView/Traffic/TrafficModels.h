@@ -43,8 +43,8 @@ struct Aircraft
     double distKm{0};         // from origin
     double brg{0};            // from origin, deg
     double dAltM{qQNaN()};    // altitude above the unit (aircraft - unit), m, NaN when unknown
-    double tauS{qInf()};      // time to the first possible conflict, s: 0 now, inf never
-    int level{0};             // 0 other, 1 proximity, 2 alert
+    double tauS{qInf()};      // time to the first possible conflict, s: 0 now, inf none within the time
+    int level{0};             // 0 other, 1 the reach volumes overlap, 2 a conflict within the time
     bool own{false};          // our own aircraft (Traffic::f_own), grey, no alerts
     qint64 seenMs{0};         // last reply that contained the aircraft (the position is as of it)
     double posAgeS{0};        // the age of the position when it could not be aligned (no track), s
