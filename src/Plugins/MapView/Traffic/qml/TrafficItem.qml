@@ -53,9 +53,10 @@ MapQuickItem {
     anchorPoint.y: icon.height/2
     z: showInfo ? 100 : 50
 
+    readonly property bool nm: traffic.nautical
     function altText(v)
     {
-        return isNaN(v) ? "---" : (Math.round(v) + " m")
+        return traffic.altText(v, nm)
     }
 
     sourceItem: Item {
@@ -150,7 +151,7 @@ MapQuickItem {
                     }
                     Text {
                         visible: !model.onGround && Math.abs(model.vsMs) > 0.5
-                        text: Math.abs(model.vsMs).toFixed(1) + " m/s"
+                        text: traffic.vsText(Math.abs(model.vsMs), nm)
                         color: "#fff"
                         font: apx.font_narrow(fs)
                     }
@@ -158,14 +159,14 @@ MapQuickItem {
                 // the altitude above the unit and the time to the proximity zone
                 Text {
                     visible: !isNaN(model.dAltM) || isFinite(model.tauS)
-                    text: (isNaN(model.dAltM) ? "" : "\u0394" + (model.dAltM >= 0 ? "+" : "-") + Math.round(Math.abs(model.dAltM)) + " m  ")
+                    text: (isNaN(model.dAltM) ? "" : "\u0394" + traffic.altDiffText(model.dAltM, nm) + "  ")
                           + (isFinite(model.tauS) ? "\u03C4 " + Math.round(model.tauS) + " s" : "")
                     color: levelColor
                     font: apx.font_narrow(fs)
                 }
                 Text {
-                    text: (model.gsKt > 0 ? Math.round(model.gsKt) + " kt  " : "")
-                          + model.distKm.toFixed(1) + " km  "
+                    text: (model.gsKt > 0 ? traffic.spdText(model.gsKt, nm) + "  " : "")
+                          + traffic.distText(model.distKm, nm) + "  "
                           + ("00"+Math.round(model.brg)).slice(-3) + "\u00B0"
                     color: "#aaa"
                     font: apx.font_narrow(fs)
