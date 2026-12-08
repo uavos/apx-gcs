@@ -66,10 +66,10 @@ Item {
 
     // alert thresholds of the plugin (fallbacks keep the view alive without them)
     readonly property real horizonS: traffic && traffic.horizonS ? traffic.horizonS : 60
-    readonly property real horizonRedS: traffic && traffic.horizonRedS ? traffic.horizonRedS : 30
     readonly property real sepRadiusM: traffic && traffic.sepRadiusM ? traffic.sepRadiusM : 500
     readonly property real sepAltM: traffic && traffic.sepAltM ? traffic.sepAltM : 150
 
+    readonly property bool nm: traffic ? traffic.nautical : false
     readonly property bool unitOrigin: traffic ? traffic.unitOrigin : false
     readonly property real unitAltM: traffic ? traffic.unitAltM : NaN
     readonly property var unit: apx.fleet.current
@@ -518,7 +518,9 @@ Item {
         ctx.textBaseline = "middle"
         // the range rings: the usual steps up to the request radius, and the radius itself
         var radius = (traffic && traffic.radiusKm ? traffic.radiusKm : 100)*1000
-        var rings = [5000, 10000, 20000, 50000, 100000, 200000, 400000].filter(function(x){ return x < radius*0.95 })
+        var stepsM = nm ? [2, 5, 10, 20, 50, 100, 200].map(function(x){ return x*1852 })
+                        : [5000, 10000, 20000, 50000, 100000, 200000, 400000]
+        var rings = stepsM.filter(function(x){ return x < radius*0.95 })
         rings.push(radius)
         for (var r = 0; r < rings.length; ++r) {
             var rad = rings[r]
@@ -538,7 +540,7 @@ Item {
             var lp = project(cam, rad, 0, 0)
             if (lp) {
                 ctx.fillStyle = ca(colText, 0.4)
-                ctx.fillText((rad/1000) + " km", lp.x + 4, lp.y)
+                ctx.fillText(traffic.distText(rad/1000, nm), lp.x + 4, lp.y)
             }
         }
     }
@@ -875,7 +877,7 @@ Item {
                 Row {
                     spacing: fs*0.3
                     Text {
-                        text: (plate.model.onGround ? "GND" : plate.noAlt ? "---" : Math.round(plate.model.altM) + " m")
+                        text: (plate.model.onGround ? "GND" : plate.noAlt ? "---" : view.traffic.altText(plate.model.altM, view.nm))
                               + (isFinite(plate.model.tauS) ? "  tau " + Math.round(plate.model.tauS) + " s" : "")
                         color: "#DDDDDD"
                         font: apx.font_narrow(fs)
@@ -977,7 +979,7 @@ Item {
             // aircraft are placed by their altitude above the unit on the same datum
             text: view.airborne + " " + qsTr("aircraft")
                   + (view.traffic && view.traffic.unitAltSrc
-                     ? "  " + qsTr("ref") + " " + view.traffic.unitAltSrc + " " + Math.round(view.unitAltM) + " m" : "")
+                     ? "  " + qsTr("ref") + " " + view.traffic.unitAltSrc + " " + view.traffic.altText(view.unitAltM, view.nm) : "")
             color: "#AAAAAA"
             font: apx.font_narrow(fs)
         }
@@ -1069,8 +1071,8 @@ Item {
         spacing: 2
         Repeater {
             model: [
-                { c: view.colRed, t: qsTr("conflict within") + " " + view.horizonRedS + " s" },
-                { c: view.colYel, t: qsTr("conflict within") + " " + view.horizonS + " s" },
+                { c: view.colRed, t: qsTr("conflict within") + " " + Math.round(view.horizonS) + " s" },
+                { c: view.colYel, t: qsTr("reach volumes overlap") },
                 { c: view.colOk, t: qsTr("clear") }
             ]
             delegate: Row {
@@ -1090,7 +1092,8 @@ Item {
             }
         }
         Text {
-            text: qsTr("separation") + " " + view.sepRadiusM + " m / ±" + view.sepAltM + " m"
+            text: qsTr("separation") + " " + view.traffic.altText(view.sepRadiusM, view.nm) + " / ±" + view.traffic.altText(view.sepAltM, view.nm)
+                  + "  " + qsTr("alertness") + " " + (view.traffic ? view.traffic.alertLevel : 50) + "%"
             color: "#777777"
             font: apx.font_narrow(fs*0.9)
         }
