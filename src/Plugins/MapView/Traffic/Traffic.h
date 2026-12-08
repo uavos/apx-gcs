@@ -60,6 +60,10 @@ class Traffic : public Fact
     Q_PROPERTY(double sepAltM READ sepAltM NOTIFY paramsChanged)
     Q_PROPERTY(double horizonS READ horizonS NOTIFY paramsChanged) // the time
     Q_PROPERTY(double radiusKm READ radiusKm NOTIFY paramsChanged) // the request radius
+    // the units of the views: nautical miles, feet, knots (as the ATC talks) or km, m, m/s;
+    // the "nautical" item, toggled by the NM/km buttons of the panels. The texts are made
+    // here so that every view shows the same; the nm argument keeps the bindings live
+    Q_PROPERTY(bool nautical READ nautical WRITE setNautical NOTIFY paramsChanged)
     // the traffic is requested and processed only while a view shows it (the list, the
     // radar, the 3D window): the views register themselves, the map alone does not keep
     // it running; the airspaces are shown whenever selected
@@ -70,6 +74,7 @@ public:
 
     Fact *f_enabled{nullptr};
     Fact *f_radius{nullptr};
+    Fact *f_nautical{nullptr}; // the units of the views
     Fact *f_country; // airspaces country code, empty is off
     // the collisions menu: the time, the alertness level and the parameter sets at 0 %
     // and at 100 % (the separation and the per class bank and climb), see Traffic.cpp
@@ -106,6 +111,16 @@ public:
     double sepAltM() const;
     double horizonS() const;
     double radiusKm() const;
+    bool nautical() const;
+    void setNautical(bool v);
+    Q_INVOKABLE QString distText(double km, bool nm) const;    // "12.3 km" or "6.6 NM"
+    Q_INVOKABLE QString altText(double m, bool nm) const;      // "1234 m" or "4049 ft", "---" unknown
+    Q_INVOKABLE QString altDiffText(double m, bool nm) const;  // "+123 m" or "+404 ft"
+    Q_INVOKABLE QString vsText(double ms, bool nm) const;      // "2.5 m/s" or "492 ft/min"
+    Q_INVOKABLE QString spdText(double kt, bool nm) const;     // "120 m/s" or "233 kt"
+    Q_INVOKABLE QString distUnit(bool nm) const { return nm ? "NM" : "km"; }
+    Q_INVOKABLE double distToKm(double v, bool nm) const { return nm ? v * 1.852 : v; }
+    Q_INVOKABLE double distFromKm(double km, bool nm) const { return nm ? km / 1.852 : km; }
     bool running() const { return _running; }
     Q_INVOKABLE void setViewer(const QString &id, bool on);
 

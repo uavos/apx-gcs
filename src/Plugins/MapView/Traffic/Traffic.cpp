@@ -420,6 +420,17 @@ Traffic::Traffic(Fact *parent)
                         "video-3d");
     f_view3d->setDefaultValue(false);
 
+    // the units of the views, before the collisions menu
+    // named "nm": a child named as the nautical property would clash with it
+    f_nautical = new Fact(this,
+                          "nm",
+                          tr("Nautical units"),
+                          tr("NM, ft and kt instead of km, m and m/s"),
+                          Bool | PersistentValue,
+                          "ruler");
+    f_nautical->setDefaultValue(false);
+    connect(f_nautical, &Fact::valueChanged, this, &Traffic::paramsChanged);
+
     // the collisions menu: the prediction time and the alertness, the alertness a
     // submenu with the level and the parameters at 0 % and at 100 % (every class)
     f_collisions = new Fact(this,
@@ -820,6 +831,40 @@ int Traffic::steps() const
 double Traffic::radiusKm() const
 {
     return f_radius ? f_radius->value().toDouble() : 100;
+}
+bool Traffic::nautical() const
+{
+    return f_nautical ? f_nautical->value().toBool() : false;
+}
+void Traffic::setNautical(bool v)
+{
+    if (f_nautical)
+        f_nautical->setValue(v);
+}
+QString Traffic::distText(double km, bool nm) const
+{
+    return nm ? QString("%1 NM").arg(km / 1.852, 0, 'f', 1) : QString("%1 km").arg(km, 0, 'f', 1);
+}
+QString Traffic::altText(double m, bool nm) const
+{
+    if (qIsNaN(m))
+        return "---";
+    return nm ? QString("%1 ft").arg(qRound(m / 0.3048)) : QString("%1 m").arg(qRound(m));
+}
+QString Traffic::altDiffText(double m, bool nm) const
+{
+    if (qIsNaN(m))
+        return "---";
+    QString sign = m >= 0 ? "+" : "-";
+    return sign + altText(qAbs(m), nm);
+}
+QString Traffic::vsText(double ms, bool nm) const
+{
+    return nm ? QString("%1 ft/min").arg(qRound(ms / 0.3048 * 60)) : QString("%1 m/s").arg(ms, 0, 'f', 1);
+}
+QString Traffic::spdText(double kt, bool nm) const
+{
+    return nm ? QString("%1 kt").arg(qRound(kt)) : QString("%1 m/s").arg(qRound(kt * kt_to_ms));
 }
 
 QVariantList Traffic::reachVolume(const QString &hex) const
