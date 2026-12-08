@@ -21,26 +21,11 @@
  */
 import QtQuick
 
-import Apx.Common
-import Apx.Application
-
-// Traffic radar: a widget in the main layout (bottom right, like Signals and the terrain
-// elevation chart) switched by its button in the widgets bar.
-// The button is there only while the plugin is enabled
-AppPlugin {
-    id: plugin
-
+// Traffic radar: an instruments panel next to the Terminal and the list (see TrafficPanel.qml)
+TrafficPanel {
+    name: "radar"
     title: qsTr("Radar")
     descr: qsTr("Traffic radar")
     icon: "radar"
-
-    enabled: fact ? fact.active : true
-    onEnabledChanged: if(!enabled) active = false
-
     sourceComponent: TrafficRadar { }
-
-    uiComponent: "main"
-    onConfigure: {
-        ui.main.add(plugin, GroundControl.Layout.Main)
-    }
 }
