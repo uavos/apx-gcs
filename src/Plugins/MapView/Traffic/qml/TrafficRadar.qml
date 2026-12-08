@@ -25,7 +25,7 @@ import QtCore
 
 import Apx.Common
 
-// TCAS-like traffic display (see TrafficRadarPlugin.qml): the aircraft by their distance and
+// TCAS-like traffic display (an instruments panel, see TrafficRadarPlugin.qml): the aircraft by their distance and
 // bearing from the unit, heading up, labelled with the altitude above the unit (m) and the
 // vertical speed arrow. Symbols by the alert level: red square, yellow circle, white diamond
 // (the aircraft on the ground and the own aircraft at the unit are not drawn, the ground
@@ -45,11 +45,14 @@ Rectangle {
     readonly property var mandala: apx.fleet.current.mandala
     readonly property real fs: Style.fontSize*0.7
 
-    implicitWidth: Style.buttonSize*13
-    implicitHeight: Style.buttonSize*11
     border.width: 0
     color: "#000"
     clip: true
+
+    // a viewer while shown (the panel is unloaded when another one is in front)
+    Component.onCompleted: traffic.setViewer("radar", visible)
+    Component.onDestruction: traffic.setViewer("radar", false)
+    onVisibleChanged: traffic.setViewer("radar", visible)
 
     // heading up with the unit, north up with the map center as the origin
     readonly property bool unitOrigin: traffic.unitOrigin
@@ -83,7 +86,7 @@ Rectangle {
     onWidthChanged: rings.requestPaint()
     onHeightChanged: rings.requestPaint()
 
-    // range rings, the alert zones and the compass arc
+    // range rings and the compass arc
     Canvas {
         id: rings
         anchors.fill: parent
@@ -94,6 +97,7 @@ Rectangle {
             // the sector ahead: the rings are the half circles above the unit,
             // the compass arc spans +-compassDeg
             function ring(r, style, dash, halfDeg){
+                if(r <= 0) return // a panel too small for the rings
                 var h = halfDeg*Math.PI/180
                 ctx.strokeStyle = style
                 ctx.setLineDash(dash)
@@ -105,9 +109,6 @@ Rectangle {
             // dashed rings at quarters of the range
             for(var q=1; q<4; ++q)
                 ring(rpx*q/4, "#666", [4, 4], 90)
-            // the alert zones
-            ring(traffic.proxRadiusM/1000*pxPerKm, "#60FFC800", [4, 4], 90)
-            ring(traffic.alertRadiusM/1000*pxPerKm, "#80FF4C00", [4, 4], 90)
             // the compass: the outer arc with ticks every 10 deg, numbers every 30 (tens)
             ring(rpx, "#ccc", [], compassDeg)
             ctx.fillStyle = "#ccc"
@@ -166,7 +167,14 @@ Rectangle {
         }
     }
 
-    // the range, edited in place
+    // the range, edited in place in the current units (km or NM, the unit label is the
+    // button that switches them); kept in km
+    readonly property bool nm: traffic.nautical
+    function rangeText()
+    {
+        var v = traffic.distFromKm(rangeKm, nm)
+        return nm ? v.toFixed(1) : Math.round(v).toString()
+    }
     Rectangle {
         anchors.right: parent.right
         anchors.top: parent.top
@@ -183,29 +191,37 @@ Rectangle {
             spacing: fs*0.3
             TextInput {
                 id: radiusInput
-                width: fs*2.5
-                text: radar.rangeKm
+                width: fs*2.8
+                text: radar.rangeText()
                 color: "#fff"
                 font: apx.font_narrow(fs, true)
                 horizontalAlignment: TextInput.AlignRight
                 selectByMouse: true
-                validator: IntValidator { bottom: radar.rangeMin; top: radar.rangeMax }
+                validator: DoubleValidator { bottom: 0; top: 1000; decimals: 1; notation: DoubleValidator.StandardNotation }
                 // applied on Enter or when the focus leaves, reverted otherwise
                 onEditingFinished: {
-                    if(acceptableInput) radar.rangeKm = parseInt(text)
-                    text = Qt.binding(function(){ return radar.rangeKm })
+                    var v = Math.round(traffic.distToKm(parseFloat(text.replace(",", ".")), nm))
+                    if(acceptableInput && v >= radar.rangeMin && v <= radar.rangeMax) radar.rangeKm = v
+                    text = Qt.binding(function(){ return radar.rangeText() })
                     focus = false
                 }
                 Keys.onEscapePressed: {
-                    text = Qt.binding(function(){ return radar.rangeKm })
+                    text = Qt.binding(function(){ return radar.rangeText() })
                     focus = false
                 }
             }
+            // the unit, a click switches the units of every view
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "km"
-                color: "#ccc"
-                font: apx.font_narrow(fs)
+                text: traffic.distUnit(nm)
+                color: nm ? "#FFC800" : "#ccc"
+                font: apx.font_narrow(fs, true)
+                MouseArea {
+                    anchors.fill: parent
+                    anchors.margins: -Style.spacing/2
+                    onClicked: traffic.nautical = !nm
+                    ToolTipArea { text: nm ? qsTr("Nautical units, switch to metric") : qsTr("Metric units, switch to nautical") }
+                }
             }
         }
     }
@@ -339,7 +355,8 @@ Rectangle {
                 y: model.dAltM >= 0 ? -height-s*0.1 : s*0.1
                 spacing: 0
                 Text {
-                    text: (model.dAltM >= 0 ? "+" : "-") + Math.round(Math.abs(model.dAltM))
+                    // the altitude above the unit in the current units, the unit sign apart
+                    text: (model.dAltM >= 0 ? "+" : "-") + Math.round(Math.abs(nm ? model.dAltM/0.3048 : model.dAltM))
                     color: c
                     font: apx.font_narrow(fs)
                 }
