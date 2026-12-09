@@ -49,11 +49,6 @@ Rectangle {
     color: "#000"
     clip: true
 
-    // a viewer while shown (the panel is unloaded when another one is in front)
-    Component.onCompleted: traffic.setViewer("radar", visible)
-    Component.onDestruction: traffic.setViewer("radar", false)
-    onVisibleChanged: traffic.setViewer("radar", visible)
-
     // heading up with the unit, north up with the map center as the origin
     readonly property bool unitOrigin: traffic.unitOrigin
     readonly property real heading: unitOrigin ? mandala.est.att.yaw.value : 0

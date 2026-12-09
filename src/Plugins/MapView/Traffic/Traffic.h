@@ -64,10 +64,6 @@ class Traffic : public Fact
     // the "nautical" item, toggled by the NM/km buttons of the panels. The texts are made
     // here so that every view shows the same; the nm argument keeps the bindings live
     Q_PROPERTY(bool nautical READ nautical WRITE setNautical NOTIFY paramsChanged)
-    // the traffic is requested and processed only while a view shows it (the list, the
-    // radar, the 3D window): the views register themselves, the map alone does not keep
-    // it running; the airspaces are shown whenever selected
-    Q_PROPERTY(bool running READ running NOTIFY runningChanged)
 
 public:
     explicit Traffic(Fact *parent = nullptr);
@@ -121,8 +117,6 @@ public:
     Q_INVOKABLE QString distUnit(bool nm) const { return nm ? "NM" : "km"; }
     Q_INVOKABLE double distToKm(double v, bool nm) const { return nm ? v * 1.852 : v; }
     Q_INVOKABLE double distFromKm(double km, bool nm) const { return nm ? km / 1.852 : km; }
-    bool running() const { return _running; }
-    Q_INVOKABLE void setViewer(const QString &id, bool on);
 
     // map view center, used when the current unit has no position
     Q_INVOKABLE void setMapCenter(const QGeoCoordinate &c) { _mapCenter = c; }
@@ -137,9 +131,6 @@ private:
     QSortFilterProxyModel *_aircraftSorted;
     AirspaceModel *_airspaces;
     QObject *_window3d{nullptr};
-    QSet<QString> _viewers; // the views that show the traffic now (setViewer)
-    bool _running{false};   // ADS-B requested: enabled and a viewer (the timer runs with "use")
-    void updateRunning();
     double between(Fact *lo, Fact *hi) const; // the value at the level
     struct ManeuverClass classAt(const QString &code) const;
 
@@ -231,6 +222,5 @@ signals:
     void unitStateChanged();
     void paramsChanged(); // alertness, radius
     void useChanged();    // the "use" item was switched (the panel comes to front)
-    void runningChanged();
     void trafficUpdated(); // a complete ADS-B reply was merged into the model
 };

@@ -26,18 +26,11 @@ import Apx.Common
 
 // Traffic list (see TrafficPlugin.qml): the red (a conflict within the time) by the
 // time, then the yellow (the reach volumes overlap), then the rest nearest first.
-// The panel registers itself as a viewer while it is visible: the traffic is requested
-// and processed only for somebody looking (the radar panel and the 3D window register too)
 Rectangle {
     id: view
 
     property var traffic: apx.tools.traffic
     readonly property real fs: Style.fontSize*0.8
-
-    // a viewer while shown (the panel is unloaded when another one is in front)
-    Component.onCompleted: traffic.setViewer("list", visible)
-    Component.onDestruction: traffic.setViewer("list", false)
-    onVisibleChanged: traffic.setViewer("list", visible)
 
     // columns: icon, GNSS alt, BARO alt, distance, bearing, tau
     readonly property real wIcon: fs*1.4

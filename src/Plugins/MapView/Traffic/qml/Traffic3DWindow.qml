@@ -39,10 +39,8 @@ Window {
     color: "#0b1016"
     flags: Qt.Window | Qt.WindowTitleHint | Qt.WindowCloseButtonHint | Qt.WindowMinMaxButtonsHint
 
-    // visibility follows the fact; closing only resets the fact to keep the binding.
-    // The window is a viewer of the traffic while shown (the requests run for it)
+    // visibility follows the fact; closing only resets the fact to keep the binding
     visible: fact ? fact.value : false
-    onVisibleChanged: if(traffic) traffic.setViewer("3d", visible)
     onClosing: (close) => {
         close.accepted = false
         fact.value = false
