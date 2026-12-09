@@ -257,11 +257,11 @@ Rectangle {
         font: apx.font_narrow(fs)
     }
 
-    // no unit position: nothing to relate the traffic to
+    // no unit position: nothing to relate the traffic to; on the ground: no alerts
     Text {
-        visible: !unitOrigin
+        visible: !unitOrigin || !traffic.unitInAir
         anchors.centerIn: parent
-        text: qsTr("NO UNIT")
+        text: !unitOrigin ? qsTr("NO UNIT") : qsTr("ON GROUND")
         color: "#FFC800"
         font: apx.font_narrow(fs*2, true)
     }
@@ -368,7 +368,7 @@ Rectangle {
                 visible: model.level > 0 && isFinite(model.tauS) && model.tauS >= 0.5
                 x: -s*0.9 - width
                 y: -height/2
-                text: Math.round(model.tauS) + "s"
+                text: traffic.tauText(model.tauS)
                 color: c
                 font: apx.font_narrow(fs)
             }

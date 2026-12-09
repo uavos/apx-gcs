@@ -25,7 +25,7 @@ import QtQuick.Controls
 import Apx.Common
 
 // Traffic list (see TrafficPlugin.qml): the red (a conflict within the time) by the
-// time, then the yellow (the reach volumes overlap), then the rest nearest first.
+// time, then the yellow (the cones overlap), then the rest nearest first.
 Rectangle {
     id: view
 
@@ -88,6 +88,7 @@ Rectangle {
         anchors.margins: Style.spacing
         text: qsTr("Traffic") + "  " + list.count
               + (traffic.unitAltSrc ? "  " + traffic.unitAltSrc + " " + traffic.altText(traffic.unitAltM, nm) : "")
+              + (traffic.unitOrigin && !traffic.unitInAir ? "  " + qsTr("GROUND") : "")
               + (traffic.status ? "  " + traffic.status : "")
         color: traffic.status ? "#FF4C00" : "#fff"
         font: apx.font_narrow(fs, true)
@@ -182,7 +183,7 @@ Rectangle {
                 Text { width: wDist; text: traffic.distText(model.distKm, nm); color: "#aaa"; font: apx.font_narrow(fs); anchors.verticalCenter: parent.verticalCenter }
                 Text { width: wBrg; text: ("00"+Math.round(model.brg)).slice(-3)+"°"; color: "#aaa"; font: apx.font_narrow(fs); anchors.verticalCenter: parent.verticalCenter }
                 // time to the proximity zone around the unit, s (the sort order)
-                Text { width: wTau; text: isFinite(model.tauS) ? Math.round(model.tauS)+" s" : "---"; color: model.level>0 ? c : "#aaa"; font: apx.font_narrow(fs); anchors.verticalCenter: parent.verticalCenter }
+                Text { width: wTau; text: traffic.tauText(model.tauS); color: model.level>0 ? c : "#aaa"; font: apx.font_narrow(fs); anchors.verticalCenter: parent.verticalCenter }
             }
 
             // click: highlight the aircraft (on the map, the radar and here, click again to

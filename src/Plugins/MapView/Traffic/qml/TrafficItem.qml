@@ -160,7 +160,7 @@ MapQuickItem {
                 Text {
                     visible: !isNaN(model.dAltM) || isFinite(model.tauS)
                     text: (isNaN(model.dAltM) ? "" : "\u0394" + traffic.altDiffText(model.dAltM, nm) + "  ")
-                          + (isFinite(model.tauS) ? "\u03C4 " + Math.round(model.tauS) + " s" : "")
+                          + (isFinite(model.tauS) ? "\u03C4 " + traffic.tauText(model.tauS) : "")
                     color: levelColor
                     font: apx.font_narrow(fs)
                 }

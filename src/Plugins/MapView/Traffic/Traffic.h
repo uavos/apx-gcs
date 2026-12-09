@@ -53,8 +53,10 @@ class Traffic : public Fact
     Q_PROPERTY(bool unitOrigin READ unitOrigin NOTIFY unitStateChanged)
     Q_PROPERTY(double unitAltM READ unitAltM NOTIFY unitStateChanged)
     Q_PROPERTY(QString unitAltSrc READ unitAltSrc NOTIFY unitStateChanged)
-    // the conflict parameters at the alertness level (the collisions menu): red is a
-    // conflict within the time, yellow an overlap of the reach volumes
+    // the unit is in the air (cmd.nav.ins.inair): the conflicts are predicted in the air only
+    Q_PROPERTY(bool unitInAir READ unitInAir NOTIFY unitStateChanged)
+    // the conflict parameters at the alertness level: red is a conflict within the time,
+    // yellow the cones overlap (the timing apart)
     Q_PROPERTY(int alertLevel READ alertLevel NOTIFY paramsChanged)
     Q_PROPERTY(double sepRadiusM READ sepRadiusM NOTIFY paramsChanged)
     Q_PROPERTY(double sepAltM READ sepAltM NOTIFY paramsChanged)
@@ -72,20 +74,8 @@ public:
     Fact *f_radius{nullptr};
     Fact *f_nautical{nullptr}; // the units of the views
     Fact *f_country; // airspaces country code, empty is off
-    // the collisions menu: the time, the alertness level and the parameter sets at 0 %
-    // and at 100 % (the separation and the per class bank and climb), see Traffic.cpp
-    Fact *f_collisions{nullptr};
-    Fact *f_time{nullptr};
-    Fact *f_steps{nullptr};
-    Fact *f_alertness{nullptr}; // the level, with the sets as its children
-    Fact *_sep[2]{};
-    Fact *_vsep[2]{};
-    QHash<QString, Fact *> _bank[2];
-    QHash<QString, Fact *> _vs[2];
-    QHash<QString, Fact *> _vmin[2]; // the hover capable classes
-    Fact *_turn[2]{};
-    Fact *_altunc[2]{};
-    int steps() const;
+    // the only parameter of the conflict prediction, see Traffic.cpp
+    Fact *f_alertness{nullptr};
     Fact *f_view3d;  // 3D traffic window on/off
 
     QAbstractListModel *aircraft() const { return _aircraft; }
@@ -100,12 +90,14 @@ public:
     QString highlighted() const { return _highlighted; }
     void setHighlighted(const QString &hex);
     bool unitOrigin() const { return _unit.valid; }
+    bool unitInAir() const { return _unit.inAir; }
     double unitAltM() const { return _unit.altM; }
     QString unitAltSrc() const;
     int alertLevel() const;
     double sepRadiusM() const;
     double sepAltM() const;
     double horizonS() const;
+    double spreadSin() const; // the sine of the cone half angle at the level
     double radiusKm() const;
     bool nautical() const;
     void setNautical(bool v);
@@ -114,6 +106,7 @@ public:
     Q_INVOKABLE QString altDiffText(double m, bool nm) const;  // "+123 m" or "+404 ft"
     Q_INVOKABLE QString vsText(double ms, bool nm) const;      // "2.5 m/s" or "492 ft/min"
     Q_INVOKABLE QString spdText(double kt, bool nm) const;     // "120 m/s" or "233 kt"
+    Q_INVOKABLE QString tauText(double s) const;               // "45 s" or "12:30", "---" never
     Q_INVOKABLE QString distUnit(bool nm) const { return nm ? "NM" : "km"; }
     Q_INVOKABLE double distToKm(double v, bool nm) const { return nm ? v * 1.852 : v; }
     Q_INVOKABLE double distFromKm(double km, bool nm) const { return nm ? km / 1.852 : km; }
@@ -121,9 +114,9 @@ public:
     // map view center, used when the current unit has no position
     Q_INVOKABLE void setMapCenter(const QGeoCoordinate &c) { _mapCenter = c; }
 
-    // the possible positions of an aircraft over the horizon (empty hex is the unit) for
-    // the 3D view: a list of {t, ring, lo, hi}, the ring a flat [east, north, ...] m
-    // relative to the aircraft, lo/hi the altitude band relative to its altitude
+    // the prediction for the 3D view (empty hex is the unit): a list of {t, ring, lo, hi},
+    // the ring a flat [east, north, ...] m, lo/hi the altitude band, relative to the
+    // aircraft: the cone of its motion over the ground
     Q_INVOKABLE QVariantList reachVolume(const QString &hex) const;
 
 private:
@@ -131,8 +124,6 @@ private:
     QSortFilterProxyModel *_aircraftSorted;
     AirspaceModel *_airspaces;
     QObject *_window3d{nullptr};
-    double between(Fact *lo, Fact *hi) const; // the value at the level
-    struct ManeuverClass classAt(const QString &code) const;
 
     QNetworkAccessManager _net;
     QTimer _timer;
@@ -180,6 +171,7 @@ private:
         double spdMs{0};      // ground speed, m/s
         double crsDeg{0};     // course, deg
         double vsMs{0};       // vertical speed, m/s
+        bool inAir{false};    // cmd.nav.ins.inair: yes or hover
     };
     UnitState _unit;
     UnitState unitState() const;

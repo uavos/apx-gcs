@@ -32,10 +32,10 @@ import Apx.Common
 // (the airborne ones, the ground traffic of an airport is left out) at their reported
 // positions extrapolated by velocity between the ADS-B replies
 // (smoothed, no jumps), with the velocity vector (60 s), an altitude stem down to the
-// sea level and a label. The reachability volumes (Traffic::reachVolume) are drawn as
-// a stack of time slices (the altitude band of each as a top and a bottom ring joined
-// by the corner edges) with a wave: on every reply the live slice sweeps the horizon
-// in ~1 s and turns red from the moment the slices intersect (tauS).
+// sea level and a label. The cones (Traffic::reachVolume) of the unit and of the threats
+// are drawn as a stack of time slices (the altitude band of each as a top and a bottom
+// ring joined by the corner edges) with a wave: on every reply the live slice sweeps the
+// horizon in ~1 s and turns red from the moment the slices come within the separation (tauS).
 // Orbit camera: left drag rotates, wheel zooms, right (or shift) drag pans,
 // double click resets. A click on an aircraft highlights it (as on the radar).
 // The canvas is painted at a resolution that follows the paint time and a frame waits
@@ -163,7 +163,7 @@ Item {
             var a = targets.objectAt(i)
             if (!a || a.own || a.onGround)
                 continue
-            if (a.level > 0 || a.hex === traffic.highlighted)
+            if (a.hex === traffic.highlighted) // the cone of the aircraft clicked only
                 v[a.hex] = traffic.reachVolume(a.hex)
         }
         volumes = v
@@ -450,16 +450,16 @@ Item {
             if (a.trackValid && !a.own && !a.onGround) {
                 var v = a.gsKt*0.514444
                 var tr = a.track*Math.PI/180
-                var p2 = project(cam, s.x + v*horizonS*Math.sin(tr),
-                                 noAlt ? s.y : s.y + a.vsMs*horizonS,
-                                 s.z + v*horizonS*Math.cos(tr))
+                var p2 = project(cam, s.x + v*60*Math.sin(tr),
+                                 noAlt ? s.y : s.y + a.vsMs*60,
+                                 s.z + v*60*Math.cos(tr))
                 if (p2) {
                     var ac = a.level > 0 ? col : colVel
                     prims.push({ d: p.d, f: makeArrow(p, p2, ac) })
                 }
             }
 
-            // the volume of a threat or of the highlighted aircraft
+            // the cone of the highlighted aircraft (clicked)
             if (volumes[a.hex])
                 addVolume(prims, cam, volumes[a.hex], s, col, false,
                           isFinite(a.tauS) && sliceT >= a.tauS ? colRed : col)
@@ -584,56 +584,84 @@ Item {
     // (lo..hi) joined by the corner edges, the slices lofted by the corner edges; the
     // live (wave) slice is brighter with its side faces, colored liveCol from the moment
     // the slices intersect
+    // the cone as one solid: the hull of the start (a point, or the disc of a trackless
+    // aircraft) and of the slice at the horizon, every hull vertex at the altitude band of
+    // the slice it comes from; the top and the bottom faces, the walls along the hull and
+    // the dashed path along the middle. The live (wave) slice is a thin ring on it
     function addVolume(prims, cam, vol, base, col, own, liveCol)
     {
-        if (!vol || vol.length === 0)
+        if (!vol || vol.length < 2)
             return
-        var fillA = own ? 0.03 : 0.04
-        var top = [], bot = [] // 4 corner points per ring, world
-        for (var i = 0; i < vol.length; ++i) {
-            var s = vol[i]
-            var pt = ringWorld(s, base, s.hi)
-            var pb = ringWorld(s, base, s.lo)
-            if (pt.length < 3)
-                continue
-            var bright = 0.1 + 0.25*i/Math.max(vol.length - 1, 1)
-            addRing(prims, cam, pb, ca(col, bright), ca(col, fillA), 1)
-            addRing(prims, cam, pt, ca(col, bright), ca(col, fillA), 1)
-            var n = pt.length
-            var idx = [0, Math.floor(n/4), Math.floor(n/2), Math.floor(3*n/4)]
-            var ct = [], cb = []
-            for (var q = 0; q < 4; ++q) {
-                ct.push(pt[idx[q]])
-                cb.push(pb[idx[q]])
-                addEdge(prims, cam, pb[idx[q]], pt[idx[q]], ca(col, bright*0.8))
-            }
-            top.push(ct)
-            bot.push(cb)
+        var s0 = vol[0], s1 = vol[vol.length - 1]
+        var pts = []
+        for (var i = 0; i + 1 < s0.ring.length; i += 2)
+            pts.push({ x: s0.ring[i], z: s0.ring[i + 1], lo: s0.lo, hi: s0.hi })
+        for (var j = 0; j + 1 < s1.ring.length; j += 2)
+            pts.push({ x: s1.ring[j], z: s1.ring[j + 1], lo: s1.lo, hi: s1.hi })
+        var h = hull2d(pts)
+        if (h.length < 3)
+            return
+        var top = [], bot = []
+        for (var k = 0; k < h.length; ++k) {
+            top.push({ x: base.x + h[k].x, y: base.y + h[k].hi, z: base.z + h[k].z })
+            bot.push({ x: base.x + h[k].x, y: base.y + h[k].lo, z: base.z + h[k].z })
         }
-        // the edges between the consecutive rings
-        var ec = ca(col, 0.22)
-        for (var j = 0; j + 1 < top.length; ++j) {
-            for (var k = 0; k < 4; ++k) {
-                addEdge(prims, cam, top[j][k], top[j + 1][k], ec)
-                addEdge(prims, cam, bot[j][k], bot[j + 1][k], ec)
-            }
+        var fillA = own ? 0.05 : 0.07
+        // the walls, faint, the edges of the faces brighter
+        for (var e = 0; e < h.length; ++e) {
+            var f = (e + 1) % h.length
+            addRing(prims, cam, [bot[e], bot[f], top[f], top[e]], ca(col, 0.08), ca(col, fillA*0.7), 1)
         }
-        // the live (wave) slice: the band as a box, brighter and filled
+        addRing(prims, cam, bot, ca(col, 0.45), ca(col, fillA), 1)
+        addRing(prims, cam, top, ca(col, 0.7), ca(col, fillA), 1.2)
+        // the path along the middle: the start to the center of the last slice
+        var cx = 0, cz = 0, n1 = s1.ring.length/2
+        for (var c = 0; c + 1 < s1.ring.length; c += 2) {
+            cx += s1.ring[c]
+            cz += s1.ring[c + 1]
+        }
+        var pa = project(cam, base.x, base.y, base.z)
+        var pb = project(cam, base.x + cx/n1, base.y + (s1.lo + s1.hi)/2, base.z + cz/n1)
+        if (pa && pb) {
+            prims.push({ d: (pa.d + pb.d)/2, f: function(ctx) {
+                ctx.strokeStyle = ca(col, 0.6)
+                ctx.lineWidth = 1
+                ctx.setLineDash([4, 4])
+                ctx.beginPath()
+                ctx.moveTo(pa.x, pa.y)
+                ctx.lineTo(pb.x, pb.y)
+                ctx.stroke()
+                ctx.setLineDash([])
+            } })
+        }
+        // the live (wave) slice: a thin ring at the middle of its band
         var live = sliceAt(vol, sliceT)
         if (live) {
             var lc = liveCol === undefined ? col : liveCol
-            var lt = ringWorld(live, base, live.hi)
-            var lb = ringWorld(live, base, live.lo)
-            if (lt.length >= 3) {
-                var fa = own ? 0.08 : 0.12
-                for (var e = 0; e < lt.length; ++e) {
-                    var f = (e + 1) % lt.length
-                    addRing(prims, cam, [lb[e], lb[f], lt[f], lt[e]], ca(lc, 0.5), ca(lc, fa*0.6), 1)
-                }
-                addRing(prims, cam, lb, ca(lc, 0.95), ca(lc, fa), 1.5)
-                addRing(prims, cam, lt, ca(lc, 0.95), ca(lc, fa), 1.5)
-            }
+            var lm = ringWorld(live, base, (live.lo + live.hi)/2)
+            if (lm.length >= 3)
+                addRing(prims, cam, lm, ca(lc, 0.95), ca(lc, own ? 0.06 : 0.1), 1.5)
         }
+    }
+    // the convex hull of the points (x, z), the extra fields kept (monotone chain)
+    function hull2d(pts)
+    {
+        var p = pts.slice().sort(function(a, b) { return a.x - b.x || a.z - b.z })
+        function cross(o, a, b) { return (a.x - o.x)*(b.z - o.z) - (a.z - o.z)*(b.x - o.x) }
+        var lower = [], upper = []
+        for (var i = 0; i < p.length; ++i) {
+            while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p[i]) <= 0)
+                lower.pop()
+            lower.push(p[i])
+        }
+        for (var j = p.length - 1; j >= 0; --j) {
+            while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p[j]) <= 0)
+                upper.pop()
+            upper.push(p[j])
+        }
+        lower.pop()
+        upper.pop()
+        return lower.concat(upper)
     }
     // ring of a slice in world coordinates: relative to the aircraft, at the altitude
     // offset dy (the top or the bottom of the band)
@@ -878,7 +906,7 @@ Item {
                     spacing: fs*0.3
                     Text {
                         text: (plate.model.onGround ? "GND" : plate.noAlt ? "---" : view.traffic.altText(plate.model.altM, view.nm))
-                              + (isFinite(plate.model.tauS) ? "  tau " + Math.round(plate.model.tauS) + " s" : "")
+                              + (isFinite(plate.model.tauS) ? "  tau " + view.traffic.tauText(plate.model.tauS) : "")
                         color: "#DDDDDD"
                         font: apx.font_narrow(fs)
                     }
@@ -993,11 +1021,11 @@ Item {
 
     // overlay: NO UNIT badge (the volumes and the alerts need the unit position)
     Text {
-        visible: !view.unitOrigin && !(view.traffic && view.traffic.offline)
+        visible: (!view.unitOrigin || !view.traffic.unitInAir) && !(view.traffic && view.traffic.offline)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.margins: Style.spacing*2
-        text: qsTr("NO UNIT")
+        text: !view.unitOrigin ? qsTr("NO UNIT") : qsTr("ON GROUND")
         color: view.colYel
         font: apx.font_narrow(fs*1.4, true)
     }
@@ -1071,8 +1099,8 @@ Item {
         spacing: 2
         Repeater {
             model: [
-                { c: view.colRed, t: qsTr("conflict within") + " " + Math.round(view.horizonS) + " s" },
-                { c: view.colYel, t: qsTr("reach volumes overlap") },
+                { c: view.colRed, t: qsTr("conflict within") + " " + Math.round(view.horizonS/60) + " min" },
+                { c: view.colYel, t: qsTr("cones overlap") },
                 { c: view.colOk, t: qsTr("clear") }
             ]
             delegate: Row {
