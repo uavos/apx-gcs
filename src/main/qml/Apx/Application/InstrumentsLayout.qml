@@ -137,10 +137,13 @@ RowLayout {
 
                 //plugin.parent=control
                 plugins.push(plugin)
+                // the scalar properties only (title, icon, ...): an object property (the
+                // parent, the item, the children) would be converted into model roles
+                // with a warning for every null member of the whole item tree
                 var p = {}
                 for(var i in plugin) {
                     var v=plugin[i]
-                    if(v) p[i]=v
+                    if(v && typeof v !== 'object' && typeof v !== 'function') p[i]=v
                 }
                 p.idx = plugins.length-1
                 pluginsModel.insert(index, p)
