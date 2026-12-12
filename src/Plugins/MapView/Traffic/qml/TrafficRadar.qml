@@ -257,13 +257,23 @@ Rectangle {
         font: apx.font_narrow(fs)
     }
 
-    // no unit position: nothing to relate the traffic to; on the ground: no alerts
+    // no unit position: nothing to relate the traffic to
     Text {
-        visible: !unitOrigin || !traffic.unitInAir
+        visible: !unitOrigin
         anchors.centerIn: parent
-        text: !unitOrigin ? qsTr("NO UNIT") : qsTr("ON GROUND")
+        text: qsTr("NO UNIT")
         color: "#FFC800"
         font: apx.font_narrow(fs*2, true)
+    }
+    // on the ground: the unit stands still for the prediction (the risk for the takeoff)
+    Text {
+        visible: unitOrigin && !traffic.unitInAir
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.margins: Style.spacing
+        text: qsTr("GROUND")
+        color: "#FFC800"
+        font: apx.font_narrow(fs, true)
     }
 
     // the aircraft

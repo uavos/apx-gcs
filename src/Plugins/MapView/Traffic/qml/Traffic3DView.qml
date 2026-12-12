@@ -1019,13 +1019,14 @@ Item {
         }
     }
 
-    // overlay: NO UNIT badge (the volumes and the alerts need the unit position)
+    // overlay: NO UNIT badge (the volumes and the alerts need the unit position); on the
+    // ground the unit stands still for the prediction, the badge says so
     Text {
         visible: (!view.unitOrigin || !view.traffic.unitInAir) && !(view.traffic && view.traffic.offline)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.margins: Style.spacing*2
-        text: !view.unitOrigin ? qsTr("NO UNIT") : qsTr("ON GROUND")
+        text: !view.unitOrigin ? qsTr("NO UNIT") : qsTr("GROUND")
         color: view.colYel
         font: apx.font_narrow(fs*1.4, true)
     }

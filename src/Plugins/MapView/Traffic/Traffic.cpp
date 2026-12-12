@@ -755,8 +755,11 @@ static QVariantList coneSlices(const Motion &m, double sinA, double T, double ag
 QVariantList Traffic::reachVolume(const QString &hex) const
 {
     if (hex.isEmpty()) {
-        if (!_unit.valid || !_unit.inAir)
+        if (!_unit.valid)
             return {};
+        // on the ground the unit stays: the separation cylinder around it, no cone
+        if (!_unit.inAir)
+            return coneSlices(Motion{}, spreadSin(), horizonS(), 0);
         return coneSlices(unitMotion(_unit.spdMs, _unit.crsDeg, _unit.vsMs), spreadSin(), horizonS(), 0);
     }
     auto a = _aircraft->get(hex);
@@ -894,12 +897,14 @@ void Traffic::onAdsbReply()
     auto unit = unitState();
     auto o = unit.valid ? unit.pos : _mapCenter;
     auto now = QDateTime::currentMSecsSinceEpoch();
-    // the prediction runs in the air only (cmd.nav.ins.inair): on the ground no alerts
-    const bool predict = unit.valid && unit.inAir;
+    // the prediction needs the unit position. On the ground (cmd.nav.ins.inair, see
+    // unitState) the unit is taken as standing still: the risk for the takeoff is the
+    // traffic coming at the separation cylinder around it, no cone of its own
+    const bool predict = unit.valid;
     const double T = horizonS();
     const double sepR = sepRadiusM(), sepH = sepAltM();
     const double sinA = spreadSin();
-    const Motion own = unitMotion(unit.spdMs, unit.crsDeg, unit.vsMs);
+    const Motion own = unit.inAir ? unitMotion(unit.spdMs, unit.crsDeg, unit.vsMs) : Motion{};
     const GroundCone ownCone = groundCone(own, sinA, T);
 
     QList<Aircraft> list;
