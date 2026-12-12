@@ -161,6 +161,10 @@ private:
         QList<Layer> layers;
     };
     QHash<quint64, Job> _jobs; // tiles asked, by uid
+    // tiles drawn of their layers in a worker: asked no more, not answered yet.
+    // One drawn before abort() is of what was dropped, told by the count of aborts
+    QSet<quint64> _composing;
+    quint32 _aborts{};
 
     // layer tiles on their way, with the tiles waiting for each
     QHash<quint64, QList<quint64>> _flights;

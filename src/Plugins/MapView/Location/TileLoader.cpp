@@ -791,7 +791,7 @@ void TileLoader::loadTile(quint64 uid)
             return;
         }
     }
-    if (_jobs.contains(uid))
+    if (_jobs.contains(uid) || _composing.contains(uid))
         return;
     request(uid);
 }
@@ -799,7 +799,7 @@ void TileLoader::loadTile(quint64 uid)
 void TileLoader::refresh(quint64 uid)
 {
     // out of date: shown as it is kept, and fetched anew where the server can be asked
-    if (_refreshing.contains(uid) || _jobs.contains(uid))
+    if (_refreshing.contains(uid) || _jobs.contains(uid) || _composing.contains(uid))
         return;
     const auto &tmap = _maps.at(type(uid));
     if (f_offline->value().toBool() || !locked(tmap).isEmpty())
@@ -839,8 +839,12 @@ void TileLoader::abort()
     _flights.clear();
     _refreshing.clear();
 
-    const auto tiles = _jobs.keys();
+    // tiles drawn in a worker are answered here: what they come to after is not given
+    _aborts++;
+    auto tiles = _jobs.keys();
+    tiles.append(_composing.values());
     _jobs.clear();
+    _composing.clear();
     if (tiles.isEmpty())
         return;
     emit requestCountChanged();
@@ -874,7 +878,7 @@ int TileLoader::layerIndex(quint64 key)
 
 void TileLoader::request(quint64 uid)
 {
-    if (_jobs.contains(uid))
+    if (_jobs.contains(uid) || _composing.contains(uid))
         return;
 
     const int m = type(uid);
@@ -1226,8 +1230,13 @@ void TileLoader::finish(quint64 uid)
     }
 
     // the names over the base, a layer of the zoom above enlarged
+    _composing.insert(uid);
     QtConcurrent::run(&TileLoader::compose, pieces, int(x(uid)), int(y(uid)))
-        .then(this, [this, uid, fresh](const QByteArray &data) {
+        .then(this, [this, uid, fresh, aborts = _aborts](const QByteArray &data) {
+            // aborted since: answered then, and the tile may be asked anew by now
+            if (aborts != _aborts)
+                return;
+            _composing.remove(uid);
             if (data.isEmpty())
                 failed(uid, tr("Not an image"));
             else
