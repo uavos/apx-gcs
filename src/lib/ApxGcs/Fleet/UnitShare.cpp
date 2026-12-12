@@ -26,6 +26,7 @@
 
 #include <App/AppDirs.h>
 #include <App/AppLog.h>
+#include <Database/TelemetryFileImport.h>
 
 UnitShare::UnitShare(Unit *unit, Fact *parent, Flags flags)
     : Share(parent, "unit", tr("Unit configuration"), AppDirs::configs(), flags)
@@ -53,7 +54,15 @@ bool UnitShare::importRequest(QStringList fileNames)
 {
     auto fileName = fileNames.first();
 
-    const auto jso = Fact::parseJsonData(loadData(fileName)).toObject();
+    const QByteArray data = loadData(fileName);
+    QJsonObject jso;
+    // Configurations saved by the old versions (.nodes files) are XML documents,
+    // converted the same way as the configurations of the old telemetry files.
+    QXmlStreamReader xml(data);
+    if (xml.readNextStartElement() && xml.name() == QLatin1String("nodes"))
+        jso = TelemetryFileImport::import_nodes(xml);
+    else
+        jso = Fact::parseJsonData(data).toObject();
     if (jso.isEmpty())
         return false;
 

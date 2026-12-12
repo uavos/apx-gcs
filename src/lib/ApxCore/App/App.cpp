@@ -28,8 +28,11 @@
 #include <ApxMisc/SvgImageProvider.h>
 
 #include <QApplication>
+#include <QFileOpenEvent>
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QQuickStyle>
 #include <QQuickView>
 #include <QScreen>
@@ -53,25 +56,7 @@ App::App(int &argc, char **argv, const QString &name, const QUrl &url)
     //qDebug() << qgetenv("LD_LIBRARY_PATH");
 
     m_prefs = new AppPrefs(this);
-    m_lang = m_prefs->loadValue("lang").toString();
-
-    //setup logging
-    m_appLog = new AppLog(this);
-    m_appNotify = new AppNotify(this);
-    m_notifyModel = new AppNotifyListModel(m_appNotify);
-
-    connect(m_appNotify, &AppNotify::notification, this, [](QString msg) {
-        if (!msg.isEmpty())
-            sound(msg);
-    });
-
-    //load
-    loadTranslations();
-
-    qRegisterMetaType<QScreen *>("QScreen");
-
-    qmlRegisterUncreatableType<App>("APX.Facts", 1, 0, "App", "Reference only");
-    qmlRegisterUncreatableType<AppNotify>("APX.Facts", 1, 0, "AppNotify", "Reference only");
+    m_lang = m_prefs->loadValue("lang", "apx.settings.interface").toString();
 
     //---------------------------------------
     // command line options
@@ -97,12 +82,65 @@ App::App(int &argc, char **argv, const QString &name, const QUrl &url)
                                    QCoreApplication::translate("main", "file"));
     parser.addOption(qmlMainFile);
 
+    parser.addPositionalArgument("files",
+                                 QCoreApplication::translate("main", "Files to open."),
+                                 "[files...]");
+
     parser.process(*qApp);
     oPlugins = parser.value(pluginsOption).split(',', Qt::SkipEmptyParts);
     oQml = parser.value(qmlMainFile);
+
+    QStringList files;
+    for (const auto &s : parser.positionalArguments()) {
+        // file managers may give urls
+        const QUrl url(s);
+        files.append(QFileInfo(url.isLocalFile() ? url.toLocalFile() : s).absoluteFilePath());
+    }
     //---------------------------------------
 
     appInstances = new AppInstances(this);
+
+    // Files are opened by the instance which is already running.
+    // They are passed before the logging is set up: the log file is shared
+    // by the instances and is truncated by every instance which opens it.
+    // The list is sent as a JSON array: a file name may have any characters.
+    if (!files.isEmpty() && appInstances->isClient()) {
+        const QJsonDocument json(QJsonArray::fromStringList(files));
+        if (appInstances->sendMessage(QString::fromUtf8(json.toJson(QJsonDocument::Compact)),
+                                      2000,
+                                      false)) {
+            _filesForwarded = true;
+            return;
+        }
+    }
+    connect(appInstances, &AppInstances::messageReceived, this, [this](QString message) {
+        QStringList fileNames;
+        const QJsonArray list = QJsonDocument::fromJson(message.toUtf8()).array();
+        for (const QJsonValue &v : list) {
+            if (!v.toString().isEmpty())
+                fileNames.append(v.toString());
+        }
+        openFiles(fileNames);
+    });
+    openFiles(files);
+
+    //setup logging
+    m_appLog = new AppLog(this);
+    m_appNotify = new AppNotify(this);
+    m_notifyModel = new AppNotifyListModel(m_appNotify);
+
+    connect(m_appNotify, &AppNotify::notification, this, [](QString msg) {
+        if (!msg.isEmpty())
+            sound(msg);
+    });
+
+    //load
+    loadTranslations();
+
+    qRegisterMetaType<QScreen *>("QScreen");
+
+    qmlRegisterUncreatableType<App>("APX.Facts", 1, 0, "App", "Reference only");
+    qmlRegisterUncreatableType<AppNotify>("APX.Facts", 1, 0, "AppNotify", "Reference only");
 
     //styles
     QQuickStyle::setStyle("Material");
@@ -220,6 +258,46 @@ void App::loadApp()
 
     _loaded = true;
     emit loadingFinished();
+
+    openPendingFiles();
+}
+
+bool App::event(QEvent *e)
+{
+    // macOS: a file is opened in Finder or dropped on the application icon
+    if (e->type() == QEvent::FileOpen) {
+        const QString fileName = static_cast<QFileOpenEvent *>(e)->file();
+        if (!fileName.isEmpty())
+            openFiles({fileName});
+        return true;
+    }
+    return AppBase::event(e);
+}
+
+void App::openFiles(const QStringList &fileNames)
+{
+    if (fileNames.isEmpty())
+        return;
+    _openFiles.append(fileNames);
+    if (_loaded)
+        QTimer::singleShot(0, this, &App::openPendingFiles);
+}
+
+void App::openPendingFiles()
+{
+    if (_openFiles.isEmpty())
+        return;
+    const QStringList files = _openFiles;
+    _openFiles.clear();
+
+    if (m_window) {
+        if (m_window->visibility() == QWindow::Minimized)
+            m_window->showNormal();
+        m_window->raise();
+        m_window->requestActivate();
+    }
+    for (const auto &fileName : files)
+        emit fileOpenRequest(fileName);
 }
 
 void App::loadServices()
