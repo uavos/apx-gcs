@@ -1127,13 +1127,15 @@ void TileLoader::fetched()
         return;
     }
 
-    // fresh for as long as the server says
-    qint64 fresh = 0;
+    // fresh for as long as the server says, a day where it says nothing. Never for good:
+    // what is held here would answer for the tile again when the one kept goes out of date
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    qint64 fresh = now + TILE_FRESH_DEFAULT;
     static const QRegularExpression maxAge("max-age\\s*=\\s*(\\d+)",
                                            QRegularExpression::CaseInsensitiveOption);
     const auto age = maxAge.match(QString::fromLatin1(reply->rawHeader("Cache-Control")));
     if (age.hasMatch())
-        fresh = QDateTime::currentMSecsSinceEpoch() + age.captured(1).toLongLong() * 1000;
+        fresh = now + age.captured(1).toLongLong() * 1000;
 
     sourceUp(m);
     _fetched.insert(key, new Fetched{data, fresh}, qMax(1, int(data.size() / 1024)));

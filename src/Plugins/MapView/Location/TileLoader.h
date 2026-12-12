@@ -173,7 +173,7 @@ private:
     struct Fetched
     {
         QByteArray data;
-        qint64 fresh; // [ms] since epoch, 0 when not said
+        qint64 fresh; // [ms] since epoch; 0 for a file or a plugin: no time it is fresh until
     };
     QCache<quint64, Fetched> _fetched;
 
