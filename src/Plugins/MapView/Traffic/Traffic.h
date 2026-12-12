@@ -171,7 +171,7 @@ private:
         double spdMs{0};      // ground speed, m/s
         double crsDeg{0};     // course, deg
         double vsMs{0};       // vertical speed, m/s
-        bool inAir{false};    // cmd.nav.ins.inair: yes or hover
+        bool inAir{false};    // cmd.nav.ins.inair yes or hover, and not parked (see unitState)
     };
     UnitState _unit;
     UnitState unitState() const;

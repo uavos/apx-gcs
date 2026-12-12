@@ -801,7 +801,14 @@ Traffic::UnitState Traffic::unitState() const
     s.spdMs = value(mandala::est::nav::pos::speed::uid);
     s.crsDeg = value(mandala::est::nav::pos::bearing::uid);
     s.vsMs = value(mandala::est::nav::pos::vspeed::uid);
-    s.inAir = value(mandala::cmd::nav::ins::inair::uid) != 0; // yes or hover
+    // in the air: the INS flag says so (yes or hover), and not parked with the flag left
+    // set (it is a command to the INS, some setups keep it on the ground): a parked unit
+    // is still, low and not in the hover
+    int inair = int(value(mandala::cmd::nav::ins::inair::uid)); // 0 no, 1 yes, 2 hover
+    int mode = int(value(mandala::cmd::nav::proc::mode::uid));  // 5 TAXI
+    double agl = value(mandala::est::nav::pos::agl::uid);
+    bool parked = s.spdMs < 2 && qAbs(s.vsMs) < 1 && agl < 10;
+    s.inAir = inair == 2 || (inair == 1 && mode != 5 && !parked);
     return s;
 }
 
