@@ -23,6 +23,7 @@
 #include "GeoPlugin.h"
 #include "GeoTileFetcher.h"
 #include "TileLoader.h"
+#include "TileMaps.h"
 
 #include <QtLocation/private/qgeocameracapabilities_p.h>
 #include <QtLocation/private/qgeofiletilecache_p.h>
@@ -32,6 +33,21 @@
 #include <QDir>
 #include <QStandardPaths>
 #include <QtQml>
+
+static QGeoMapType::MapStyle mapStyle(const TileMap &map)
+{
+    if (map.type == "hybrid")
+        return QGeoMapType::HybridMap;
+    if (map.type == "satellite")
+        return QGeoMapType::SatelliteMapDay;
+    if (map.type == "street" || map.type == "roadmap")
+        return QGeoMapType::StreetMap;
+    if (map.type == "terrain" || map.type == "topo")
+        return QGeoMapType::TerrainMap;
+    if (map.type == "dark")
+        return QGeoMapType::GrayStreetMap;
+    return QGeoMapType::CustomMap;
+}
 
 GeoTiledMap::GeoTiledMap(QGeoTiledMappingManagerEngine *engine, QObject *parent)
     : QGeoTiledMap(engine, parent)
@@ -64,51 +80,42 @@ GeoTiledMappingManagerEngine::GeoTiledMappingManagerEngine(const QVariantMap &pa
     setTileSize(QSize(256, 256));
     setCacheHint(QAbstractGeoTileCache::MemoryCache);
 
-    const QByteArray pname("default");
-    //QGeoCameraCapabilities ccaps;
-    QList<QGeoMapType> mapTypes;
-#if QT_VERSION >= 0x050A00
-    mapTypes << QGeoMapType(QGeoMapType::HybridMap,
-                            "Hybrid Map",
-                            "hybrid map",
-                            false,
-                            false,
-                            TileLoader::GoogleHybrid,
-                            pname,
-                            cameraCaps);
-    mapTypes << QGeoMapType(QGeoMapType::SatelliteMapDay,
-                            "Satellite Map",
-                            "satellite map",
-                            false,
-                            false,
-                            TileLoader::GoogleSatellite,
-                            pname,
-                            cameraCaps);
-#else
-    mapTypes << QGeoMapType(QGeoMapType::HybridMap,
-                            "Hybrid Map",
-                            "hybrid map",
-                            false,
-                            false,
-                            TileLoader::GoogleHybrid,
-                            pname);
-    mapTypes << QGeoMapType(QGeoMapType::SatelliteMapDay,
-                            "Satellite Map",
-                            "satellite map",
-                            false,
-                            false,
-                            TileLoader::GoogleSatellite,
-                            pname);
-#endif
-    setSupportedMapTypes(mapTypes);
-
     setTileFetcher(new GeoTileFetcher(this));
+
+    updateMapTypes();
+
+    if (auto loader = TileLoader::instance()) {
+        // maps of other plugins are added as the plugins are loaded
+        connect(loader, &TileLoader::mapsChanged, this, &GeoTiledMappingManagerEngine::updateMapTypes);
+
+        // tiles drawn are asked anew when their source is another: a key given
+        connect(loader, &TileLoader::tilesChanged, this, [this]() {
+            setTileVersion(tileVersion() + 1);
+        });
+    }
 
     *error = QGeoServiceProvider::NoError;
     errorString->clear();
 }
 
 GeoTiledMappingManagerEngine::~GeoTiledMappingManagerEngine() {}
+
+void GeoTiledMappingManagerEngine::updateMapTypes()
+{
+    // every map of the loader, a tile's map id is its index there
+    const auto loader = TileLoader::instance();
+    const auto &maps = loader ? loader->maps() : TileMaps::all();
+    const auto cameraCaps = cameraCapabilities();
+    const QByteArray pname("default");
+    QList<QGeoMapType> mapTypes;
+    for (int i = 0; i < maps.size(); ++i) {
+        const auto &map = maps.at(i);
+        if (map.hidden)
+            continue;
+        mapTypes << QGeoMapType(mapStyle(map), map.id(), map.title, false, map.night, i, pname, cameraCaps);
+    }
+    setSupportedMapTypes(mapTypes);
+}
 
 QGeoMap *GeoTiledMappingManagerEngine::createMap()
 {

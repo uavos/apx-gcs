@@ -32,4 +32,11 @@ public:
 
     Fact *f_provider;
     Fact *f_type;
+
+    // keys of the user's own, for the providers that ask one: secrets of the application
+    Fact *f_keys;
+
+private:
+    void updateKeys();
+    void keyEdited(Fact *f, const QString &name);
 };
