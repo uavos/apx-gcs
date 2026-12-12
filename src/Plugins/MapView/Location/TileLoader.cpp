@@ -762,11 +762,13 @@ void TileLoader::saveTile(quint64 uid, const QByteArray &data, qint64 fresh)
     {
         file.write(data);
         if (network(_maps.at(m))) {
-            // fresh until: kept as the modification time, once everything is written
-            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            // fresh until: kept as the modification time, once everything is written.
+            // A time that is past by now is kept as it is, the tile is out of date at once:
+            // the default is for a server that said nothing
+            if (fresh <= 0)
+                fresh = QDateTime::currentMSecsSinceEpoch() + TILE_FRESH_DEFAULT;
             file.flush();
-            file.setFileTime(QDateTime::fromMSecsSinceEpoch(fresh > now ? fresh : now + TILE_FRESH_DEFAULT),
-                             QFileDevice::FileModificationTime);
+            file.setFileTime(QDateTime::fromMSecsSinceEpoch(fresh), QFileDevice::FileModificationTime);
         }
         file.close();
     }
