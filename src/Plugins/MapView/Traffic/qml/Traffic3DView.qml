@@ -35,7 +35,7 @@ import Apx.Common
 // sea level and a label. The cones (Traffic::reachVolume) of the unit and of the threats
 // are drawn as a stack of time slices (the altitude band of each as a top and a bottom
 // ring joined by the corner edges) with a wave: on every reply the live slice sweeps the
-// horizon in ~1 s and turns red from the moment the slices come within the separation (tauS).
+// horizon in ~1 s and turns red from the moment the slices overlap (tauS).
 // Orbit camera: left drag rotates, wheel zooms, right (or shift) drag pans,
 // double click resets. A click on an aircraft highlights it (as on the radar).
 // The canvas is painted at a resolution that follows the paint time and a frame waits
@@ -66,8 +66,6 @@ Item {
 
     // alert thresholds of the plugin (fallbacks keep the view alive without them)
     readonly property real horizonS: traffic && traffic.horizonS ? traffic.horizonS : 60
-    readonly property real sepRadiusM: traffic && traffic.sepRadiusM ? traffic.sepRadiusM : 500
-    readonly property real sepAltM: traffic && traffic.sepAltM ? traffic.sepAltM : 150
 
     readonly property bool nm: traffic ? traffic.nautical : false
     readonly property bool unitOrigin: traffic ? traffic.unitOrigin : false
@@ -1121,8 +1119,7 @@ Item {
             }
         }
         Text {
-            text: qsTr("separation") + " " + view.traffic.altText(view.sepRadiusM, view.nm) + " / ±" + view.traffic.altText(view.sepAltM, view.nm)
-                  + "  " + qsTr("alertness") + " " + (view.traffic ? view.traffic.alertLevel : 50) + "%"
+            text: qsTr("alertness") + " " + (view.traffic ? view.traffic.alertLevel : 50) + "%"
             color: "#777777"
             font: apx.font_narrow(fs*0.9)
         }

@@ -48,19 +48,19 @@ static constexpr double own_dist_m = 25;
 // conflict prediction: the type of an aircraft and its limits do not matter. Every one (and
 // the unit) moves straight on within a cone: the slice at t is the disc around p + v*t of
 // radius |v|*t*sin(a) (a quarter of that vertically), the half angle a by the alertness.
-// red: the slices of the aircraft and of the unit at the same moment come closer than the
-// separation within the horizon. The distance of the centers is |r0 + (va - vo)*t| and the
-// radii add up to (|va| + |vo|)*t*sin(a): a quadratic in t, solved exactly (no time steps),
-// tau is the first moment. yellow: the cones overlap at all, the timing apart (the paths
-// cross: either of us there earlier or later).
-// Everything apart from the alertness is chosen by the analyzer, not by the pilot
+// red: the slices of the aircraft and of the unit at the same moment overlap within the
+// horizon. The distance of the centers is |r0 + (va - vo)*t| and the radii add up to
+// (|va| + |vo|)*t*sin(a): a quadratic in t, solved exactly (every instant, no time steps),
+// tau is the first moment. yellow: the two cones overlap at all, the timing apart (the
+// paths cross at the same place and height: either of us there earlier or later), found
+// as the pair of moments t1 (the aircraft), t2 (the unit) where the slices meet.
+// No margin: the alertness is the only knob, the cone angle. Everything else is chosen
+// by the analyzer, not by the pilot
 static constexpr double horizon_s = 15 * 60; // the prediction time
 static constexpr double spread_max_deg = 20; // the cone half angle at 100 %
 static constexpr double spread_vert_k = 0.25; // the vertical spread to the horizontal one
-static constexpr double sep_radius_m = 500, sep_alt_m = 150; // the separation at 50 %
-static constexpr double sep_min_k = 0.25, sep_max_k = 1.75;  // ... at 0 % and 100 %
 // slower aircraft are stationary (balloons, parachutists, hovering): an airliner closes in
-// at hundreds of km/h, the motion of these is within the separation and the spread
+// at hundreds of km/h, the motion of these is within the spread
 static constexpr double static_speed_ms = 20;
 
 // a motion over the ground: ENU velocity, m/s, and the vertical speed, m/s
@@ -121,20 +121,21 @@ static QPair<double, double> linearPart(double k, double m, double T)
 }
 
 // the first moment within T when the relative position r0 + v*t (horizontal, m) comes
-// closer than sepR + k*t and the relative altitude z0 + w*t closer than sepH + kz*t
-// (z0 NaN: the altitude is unknown, counts as the same), inf when never
-static double firstConflict(const QPointF &r0, const QPointF &v, double k, double z0,
-                            double w, double kz, double sepR, double sepH, double T)
+// closer than r0k + k*t (the radii of the two slices, r0k the start radius of a trackless
+// aircraft) and the relative altitude z0 + w*t closer than kz*t (z0 NaN: the altitude is
+// unknown, counts as the same), inf when never
+static double firstConflict(const QPointF &r0, const QPointF &v, double r0k, double k, double z0,
+                            double w, double kz, double T)
 {
-    // |r0 + v t|^2 < (sepR + k t)^2
+    // |r0 + v t|^2 < (r0k + k t)^2
     double a = QPointF::dotProduct(v, v) - k * k;
-    double b = 2 * (QPointF::dotProduct(r0, v) - sepR * k);
-    double c = QPointF::dotProduct(r0, r0) - sepR * sepR;
+    double b = 2 * (QPointF::dotProduct(r0, v) - r0k * k);
+    double c = QPointF::dotProduct(r0, r0) - r0k * r0k;
     QPair<double, double> vert{0, T};
     if (!qIsNaN(z0)) {
-        // z0 + w t < sepH + kz t and -(z0 + w t) < sepH + kz t
-        auto p1 = linearPart(w - kz, sepH - z0, T);
-        auto p2 = linearPart(-w - kz, sepH + z0, T);
+        // z0 + w t < kz t and -(z0 + w t) < kz t
+        auto p1 = linearPart(w - kz, -z0, T);
+        auto p2 = linearPart(-w - kz, z0, T);
         vert = {qMax(p1.first, p2.first), qMin(p1.second, p2.second)};
         if (vert.first > vert.second)
             return qInf();
@@ -147,138 +148,51 @@ static double firstConflict(const QPointF &r0, const QPointF &v, double k, doubl
     return qInf();
 }
 
-// the cone of a motion over the ground within T (the outline, m, relative to the start)
-// and the altitude band it spans: all the positions it may reach with the spread
-struct GroundCone
+// the two cones overlap at all (yellow): there is a pair of moments, t1 of the aircraft
+// and t2 of the unit within T, when the slice of one meets the slice of the other, by
+// the horizontal distance and the altitude at once. rx, ry the aircraft relative to the
+// unit (east, north, m), dAlt above the unit (NaN counts as the same altitude), ageS the
+// age of a trackless position (its disc has grown that long already).
+// The slice of the aircraft at t1 is the disc around va*t1 of radius ka*t1 + ra0 and the
+// band +-kza*t1, the slice of the unit at t2 the disc around vo*t2 of radius ko*t2 and the
+// band +-kzo*t2. The gap of each (the distance of the centers less the radii) is a convex
+// function of (t1, t2), and so is the larger of the two: its minimum over the box is found
+// by a golden section search in t1 with an exact golden section search in t2 inside (a
+// convex function restricted to a line is convex), no grid. The cones overlap when the
+// minimum is below zero
+static bool conesOverlap(const QPointF &r0, const Motion &ma, const Motion &mo, double sinA,
+                         double dAlt, double ageS, double T)
 {
-    QPolygonF outline;
-    double lo{0}, hi{0};
-};
-
-// the smallest distance from the point to the segment
-static double segDist(const QPointF &p, const QPointF &a, const QPointF &b)
-{
-    QPointF d = b - a;
-    double l2 = d.x() * d.x() + d.y() * d.y();
-    double u = l2 < 1e-9 ? 0.0
-                         : qBound(0.0,
-                                  ((p.x() - a.x()) * d.x() + (p.y() - a.y()) * d.y()) / l2,
-                                  1.0);
-    return std::hypot(p.x() - (a.x() + d.x() * u), p.y() - (a.y() + d.y() * u));
-}
-
-// the segments ab and cd cross (touching counts): the orientation test together with the
-// overlap of the bounds, so that collinear and zero length segments (a stationary cone is
-// a single point) count only when they really meet
-static bool segCross(const QPointF &a, const QPointF &b, const QPointF &c, const QPointF &d)
-{
-    auto overlap = [](double a1, double a2, double b1, double b2) {
-        return qMax(qMin(a1, a2), qMin(b1, b2)) <= qMin(qMax(a1, a2), qMax(b1, b2)) + 1e-9;
+    const double spdA = std::hypot(ma.v.x(), ma.v.y()), spdO = std::hypot(mo.v.x(), mo.v.y());
+    const double ka = spdA * sinA + ma.disc, ko = spdO * sinA;
+    const double ra0 = ma.disc * ageS;
+    const double kza = ka * spread_vert_k, kzo = ko * spread_vert_k;
+    auto gap = [&](double t1, double t2) {
+        QPointF d = r0 + ma.v * t1 - mo.v * t2;
+        double h = std::hypot(d.x(), d.y()) - (ka * t1 + ra0 + ko * t2);
+        if (qIsNaN(dAlt))
+            return h;
+        double z = qAbs(dAlt + ma.vs * t1 - mo.vs * t2) - (kza * t1 + kzo * t2);
+        return qMax(h, z);
     };
-    if (!overlap(a.x(), b.x(), c.x(), d.x()) || !overlap(a.y(), b.y(), c.y(), d.y()))
-        return false;
-    auto side = [](const QPointF &p, const QPointF &q, const QPointF &r) {
-        return (q.x() - p.x()) * (r.y() - p.y()) - (q.y() - p.y()) * (r.x() - p.x());
+    // the golden section minimum of a convex f on [0, T]
+    auto minimize = [&](auto f) {
+        const double g = (std::sqrt(5.0) - 1) / 2;
+        double lo = 0, hi = T, x1 = hi - g * (hi - lo), x2 = lo + g * (hi - lo);
+        double f1 = f(x1), f2 = f(x2);
+        for (int i = 0; i < 40; ++i) {
+            if (f1 < f2) {
+                hi = x2; x2 = x1; f2 = f1;
+                x1 = hi - g * (hi - lo); f1 = f(x1);
+            } else {
+                lo = x1; x1 = x2; f1 = f2;
+                x2 = lo + g * (hi - lo); f2 = f(x2);
+            }
+        }
+        return qMin(qMin(f1, f2), qMin(f(0.0), f(T)));
     };
-    double s1 = side(a, b, c), s2 = side(a, b, d), s3 = side(c, d, a), s4 = side(c, d, b);
-    return s1 * s2 <= 0 && s3 * s4 <= 0;
-}
-
-// the smallest distance between two outlines, m: 0 when one is inside the other or their
-// edges cross (two narrow cones crossing may have no vertex inside the other), B offset by ob
-static double ringGap(const QPolygonF &A, const QPolygonF &B, const QPointF &ob)
-{
-    QPolygonF Bo(B);
-    Bo.translate(ob);
-    if (A.containsPoint(Bo.first(), Qt::OddEvenFill) || Bo.containsPoint(A.first(), Qt::OddEvenFill))
-        return 0;
-    for (int i = 0; i < A.size(); ++i)
-        for (int j = 0; j < Bo.size(); ++j)
-            if (segCross(A.at(i), A.at((i + 1) % A.size()), Bo.at(j), Bo.at((j + 1) % Bo.size())))
-                return 0;
-    double best = qInf();
-    for (const auto &p : A)
-        for (int i = 0; i < Bo.size(); ++i)
-            best = qMin(best, segDist(p, Bo.at(i), Bo.at((i + 1) % Bo.size())));
-    for (const auto &p : Bo)
-        for (int i = 0; i < A.size(); ++i)
-            best = qMin(best, segDist(p, A.at(i), A.at((i + 1) % A.size())));
-    return best;
-}
-
-// the convex hull of the points (Andrew monotone chain)
-static QPolygonF convexHull(QList<QPointF> pts)
-{
-    if (pts.size() < 3)
-        return QPolygonF(pts);
-    std::sort(pts.begin(), pts.end(), [](const QPointF &a, const QPointF &b) {
-        return a.x() < b.x() || (a.x() == b.x() && a.y() < b.y());
-    });
-    auto cross = [](const QPointF &o, const QPointF &a, const QPointF &b) {
-        return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x());
-    };
-    QList<QPointF> h(2 * pts.size());
-    int k = 0;
-    for (int i = 0; i < pts.size(); ++i) {
-        while (k >= 2 && cross(h[k - 2], h[k - 1], pts[i]) <= 0)
-            k--;
-        h[k++] = pts[i];
-    }
-    for (int i = pts.size() - 2, t = k + 1; i >= 0; --i) {
-        while (k >= t && cross(h[k - 2], h[k - 1], pts[i]) <= 0)
-            k--;
-        h[k++] = pts[i];
-    }
-    h.resize(k - 1);
-    return QPolygonF(h);
-}
-
-static QList<QPointF> circle(const QPointF &c, double r)
-{
-    QList<QPointF> pts;
-    for (int i = 0; i < 16; ++i) {
-        double a = 2 * M_PI * i / 16;
-        pts << c + QPointF(std::sin(a) * r, std::cos(a) * r);
-    }
-    return pts;
-}
-
-// the start and the disc reached at T: the discs of the cone grow linearly, so their
-// union is the hull of the start (plus the disc of the age) and the last disc. sinA is
-// the spread, ageS the age of the position (the track unknown: it has moved that long)
-static GroundCone groundCone(const Motion &m, double sinA, double T, double ageS = 0)
-{
-    GroundCone g;
-    double spd = std::hypot(m.v.x(), m.v.y());
-    double r = spd * T * sinA + m.disc * (T + ageS);
-    QList<QPointF> pts;
-    if (m.disc > 0 && ageS > 0)
-        pts << circle(QPointF(), m.disc * ageS);
-    else
-        pts << QPointF();
-    if (r > 0.5 || spd > 0.5)
-        pts << circle(m.v * T, qMax(r, 0.5));
-    g.outline = convexHull(pts);
-    double kz = (spd * sinA + m.disc) * spread_vert_k;
-    g.lo = qMin(0.0, (m.vs - kz) * T);
-    g.hi = qMax(0.0, (m.vs + kz) * T);
-    return g;
-}
-
-// the paths cross at all, closer than the separation somewhere, the timing apart (yellow);
-// rx, ry the aircraft relative to the unit (east, north, m), dAlt above the unit (NaN
-// counts as the same altitude)
-static bool conesOverlap(const GroundCone &own, const GroundCone &ac, double rx, double ry,
-                         double dAlt, double sepR, double sepH)
-{
-    if (own.outline.isEmpty() || ac.outline.isEmpty())
-        return false;
-    if (ringGap(own.outline, ac.outline, QPointF(rx, ry)) >= sepR)
-        return false;
-    if (qIsNaN(dAlt))
-        return true;
-    double gap = qMax(own.lo - (dAlt + ac.hi), (dAlt + ac.lo) - own.hi);
-    return gap < sepH;
+    double best = minimize([&](double t1) { return minimize([&](double t2) { return gap(t1, t2); }); });
+    return best < 0;
 }
 
 // readsb style traffic around a point, no key
@@ -388,7 +302,7 @@ Traffic::Traffic(Fact *parent)
     updateCountryDescr();
 
     // the only parameter of the conflict prediction: how wide the cone of the relative
-    // motion is and the separation kept; the time is the analyzer's choice
+    // motion is; the time is the analyzer's choice
     f_alertness = new Fact(this,
                            "alertness",
                            tr("Alertness"),
@@ -640,19 +554,6 @@ int Traffic::alertLevel() const
 {
     return f_alertness ? qBound(0, f_alertness->value().toInt(), 100) : 50; // read before the construction too
 }
-// the separation from a quarter of the 50 % value at 0 % to 1.75 of it at 100 %
-static double sepK(int level)
-{
-    return sep_min_k + (sep_max_k - sep_min_k) * level / 100.0;
-}
-double Traffic::sepRadiusM() const
-{
-    return sep_radius_m * sepK(alertLevel());
-}
-double Traffic::sepAltM() const
-{
-    return sep_alt_m * sepK(alertLevel());
-}
 double Traffic::spreadSin() const
 {
     return std::sin(qDegreesToRadians(spread_max_deg * alertLevel() / 100.0));
@@ -735,6 +636,16 @@ static Motion unitMotion(double spdMs, double crsDeg, double vsMs)
     return m;
 }
 
+static QList<QPointF> circle(const QPointF &c, double r)
+{
+    QList<QPointF> pts;
+    for (int i = 0; i < 16; ++i) {
+        double a = 2 * M_PI * i / 16;
+        pts << c + QPointF(std::sin(a) * r, std::cos(a) * r);
+    }
+    return pts;
+}
+
 // the cones for the 3D view, as they are computed: the slice at t is the disc around v*t
 // of radius |v|*t*sin(a) (with the disc of a trackless one) and its altitude band
 static QVariantList coneSlices(const Motion &m, double sinA, double T, double ageS)
@@ -757,7 +668,7 @@ QVariantList Traffic::reachVolume(const QString &hex) const
     if (hex.isEmpty()) {
         if (!_unit.valid)
             return {};
-        // on the ground the unit stays: the separation cylinder around it, no cone
+        // on the ground the unit stays: a point, no cone
         if (!_unit.inAir)
             return coneSlices(Motion{}, spreadSin(), horizonS(), 0);
         return coneSlices(unitMotion(_unit.spdMs, _unit.crsDeg, _unit.vsMs), spreadSin(), horizonS(), 0);
@@ -899,13 +810,11 @@ void Traffic::onAdsbReply()
     auto now = QDateTime::currentMSecsSinceEpoch();
     // the prediction needs the unit position. On the ground (cmd.nav.ins.inair, see
     // unitState) the unit is taken as standing still: the risk for the takeoff is the
-    // traffic coming at the separation cylinder around it, no cone of its own
+    // traffic coming at its point, no cone of its own
     const bool predict = unit.valid;
     const double T = horizonS();
-    const double sepR = sepRadiusM(), sepH = sepAltM();
     const double sinA = spreadSin();
     const Motion own = unit.inAir ? unitMotion(unit.spdMs, unit.crsDeg, unit.vsMs) : Motion{};
-    const GroundCone ownCone = groundCone(own, sinA, T);
 
     QList<Aircraft> list;
     for (const auto &v : ac) {
@@ -985,9 +894,9 @@ void Traffic::onAdsbReply()
         // counts as the same), not drawn on the map, grey in the list, no alerts
         a.own = unit.valid && qAbs(rx) < own_dist_m && qAbs(ry) < own_dist_m
                 && (qIsNaN(a.dAltM) || qAbs(a.dAltM) < own_dist_m);
-        // the alerts are relative to the unit in the air only: none with the map center as
-        // the origin. red: the slices of the two cones at the same moment come closer than
-        // the separation (tau the first moment), yellow: the cones overlap, the timing apart
+        // the alerts are relative to the unit: none with the map center as the origin.
+        // red: the slices of the two cones at the same moment overlap (tau the first
+        // moment), yellow: the cones overlap, the timing apart
         if (!predict || a.own || a.onGround) {
             a.tauS = qInf();
             a.level = 0;
@@ -996,11 +905,10 @@ void Traffic::onAdsbReply()
             // the radii of the two slices add up
             double k = (std::hypot(m.v.x(), m.v.y()) + std::hypot(own.v.x(), own.v.y())) * sinA
                        + m.disc;
-            a.tauS = firstConflict(QPointF(rx, ry), m.v - own.v, k, a.dAltM, m.vs - own.vs,
-                                   k * spread_vert_k, sepR + m.disc * a.posAgeS, sepH, T);
+            a.tauS = firstConflict(QPointF(rx, ry), m.v - own.v, m.disc * a.posAgeS, k, a.dAltM,
+                                   m.vs - own.vs, k * spread_vert_k, T);
             a.level = !qIsInf(a.tauS) ? 2
-                      : conesOverlap(ownCone, groundCone(m, sinA, T, a.posAgeS), rx, ry, a.dAltM,
-                                     sepR, sepH)
+                      : conesOverlap(QPointF(rx, ry), m, own, sinA, a.dAltM, a.posAgeS, T)
                           ? 1
                           : 0;
         }

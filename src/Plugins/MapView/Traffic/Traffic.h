@@ -58,8 +58,6 @@ class Traffic : public Fact
     // the conflict parameters at the alertness level: red is a conflict within the time,
     // yellow the cones overlap (the timing apart)
     Q_PROPERTY(int alertLevel READ alertLevel NOTIFY paramsChanged)
-    Q_PROPERTY(double sepRadiusM READ sepRadiusM NOTIFY paramsChanged)
-    Q_PROPERTY(double sepAltM READ sepAltM NOTIFY paramsChanged)
     Q_PROPERTY(double horizonS READ horizonS NOTIFY paramsChanged) // the time
     Q_PROPERTY(double radiusKm READ radiusKm NOTIFY paramsChanged) // the request radius
     // the units of the views: nautical miles, feet, knots (as the ATC talks) or km, m, m/s;
@@ -94,8 +92,6 @@ public:
     double unitAltM() const { return _unit.altM; }
     QString unitAltSrc() const;
     int alertLevel() const;
-    double sepRadiusM() const;
-    double sepAltM() const;
     double horizonS() const;
     double spreadSin() const; // the sine of the cone half angle at the level
     double radiusKm() const;
