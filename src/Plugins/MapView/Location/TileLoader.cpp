@@ -100,8 +100,10 @@ TileLoader::TileLoader(Fact *parent)
 
     // tiles not drawn while offline are asked when online again
     connect(f_offline, &Fact::valueChanged, this, [this]() {
-        if (!f_offline->value().toBool())
-            emit tilesChanged();
+        if (f_offline->value().toBool())
+            return;
+        emit tilesChanged();
+        _viewportTimer.start(); // and the copyright of the view
     });
 
     net = new QNetworkAccessManager(this);
@@ -294,12 +296,19 @@ void TileLoader::viewportRequest()
     if (tmap.kind != TileMap::Google || _viewZoom <= 0 || f_offline->value().toBool())
         return;
 
-    // with the session of the map: asked again when there is one
-    const auto session = _sessions.value(_map);
     const auto key = _keys.value(tmap.key);
-    if (key.isEmpty() || session.token.isEmpty()
-        || session.ends - SESSION_MARGIN <= QDateTime::currentMSecsSinceEpoch())
+    if (key.isEmpty())
         return;
+
+    // with the session of the map. Tiles shown from disk ask for none: one is asked here then,
+    // once, and not of a server that has just refused. Asked again when the session is given
+    const auto session = _sessions.value(_map);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (session.token.isEmpty() || session.ends - SESSION_MARGIN <= now) {
+        if (!session.asking && now >= session.refusedUntil)
+            sessionBegin(_map);
+        return;
+    }
 
     QUrlQuery query;
     query.addQueryItem("session", session.token);
@@ -629,6 +638,10 @@ void TileLoader::setKey(QString name, QString key)
     }
     reset();
     emit mapChanged();
+
+    // the copyright of the view was asked before the key was read
+    if (map().key == name)
+        _viewportTimer.start();
 }
 
 QString TileLoader::mapNotice() const
