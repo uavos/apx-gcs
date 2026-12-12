@@ -387,6 +387,20 @@ Traffic::Traffic(Fact *parent)
     connect(f_country, &Fact::valueChanged, this, &Traffic::updateCountryDescr);
     updateCountryDescr();
 
+    // the only parameter of the conflict prediction: how wide the cone of the relative
+    // motion is and the separation kept; the time is the analyzer's choice
+    f_alertness = new Fact(this,
+                           "alertness",
+                           tr("Alertness"),
+                           tr("0% the straight line only, 100% every possibility"),
+                           Int | PersistentValue,
+                           "shield-alert");
+    f_alertness->setMin(0);
+    f_alertness->setMax(100);
+    f_alertness->setUnits("%");
+    f_alertness->setDefaultValue(50);
+    connect(f_alertness, &Fact::valueChanged, this, &Traffic::paramsChanged);
+
     f_view3d = new Fact(this,
                         "view3d",
                         tr("3D view"),
@@ -406,19 +420,6 @@ Traffic::Traffic(Fact *parent)
     f_nautical->setDefaultValue(false);
     connect(f_nautical, &Fact::valueChanged, this, &Traffic::paramsChanged);
 
-    // the only parameter of the conflict prediction: how wide the cone of the relative
-    // motion is and the separation kept; the time is the analyzer's choice
-    f_alertness = new Fact(this,
-                           "alertness",
-                           tr("Alertness"),
-                           tr("0% the straight line only, 100% every possibility"),
-                           Int | PersistentValue,
-                           "shield-alert");
-    f_alertness->setMin(0);
-    f_alertness->setMax(100);
-    f_alertness->setUnits("%");
-    f_alertness->setDefaultValue(50);
-    connect(f_alertness, &Fact::valueChanged, this, &Traffic::paramsChanged);
     connect(f_radius, &Fact::valueChanged, this, &Traffic::paramsChanged);
 
     _aircraft = new AircraftModel(this);
