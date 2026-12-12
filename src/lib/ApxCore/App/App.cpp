@@ -56,7 +56,7 @@ App::App(int &argc, char **argv, const QString &name, const QUrl &url)
     //qDebug() << qgetenv("LD_LIBRARY_PATH");
 
     m_prefs = new AppPrefs(this);
-    m_lang = m_prefs->loadValue("lang").toString();
+    m_lang = m_prefs->loadValue("lang", "apx.settings.interface").toString();
 
     //---------------------------------------
     // command line options

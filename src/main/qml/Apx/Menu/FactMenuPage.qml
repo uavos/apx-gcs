@@ -141,17 +141,7 @@ ColumnLayout {
                 sourceComponent: Component {
                     ActionButton {
                         fact: modelData
-                        noFactTrigger: true
-                        onTriggered: {
-                            // move the focus away from the text editors to commit their values first
-                            menuPage.forceActiveFocus()
-                            var f = modelData
-                            f.trigger()
-                            // the action may delete its fact and this page with it (Remove):
-                            // the page is gone then and there is nothing to step back from
-                            if(typeof(menuPage) !== 'undefined' && menuPage)
-                                menuPage.factButtonTriggered(f)
-                        }
+                        onTriggered: menuPage.factButtonTriggered(modelData)
                         active: fact?(fact.active||(fact.value?true:false)):false
                     }
                 }
