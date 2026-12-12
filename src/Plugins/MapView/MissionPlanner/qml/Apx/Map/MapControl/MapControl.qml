@@ -184,25 +184,27 @@ Control {
         readonly property string attribution: tiles ? tiles.mapAttribution : ""
         readonly property string notice: tiles ? tiles.mapNotice : ""
         readonly property string logo: tiles ? tiles.mapLogo : ""
+        // what there is to show, not what is shown: an item of a hidden one says it is not visible
+        readonly property bool hasLogo: logo !== ""
         readonly property bool hasText: creditsText.text !== ""
 
         // the logo of a provider is as it is given: its height, and the room kept around it,
         // 10 at the sides and above and 5 below, are set by its terms
-        readonly property real logoWidth: creditsLogo.visible ? creditsLogo.width + 20 : 0
-        readonly property real logoHeight: creditsLogo.visible ? creditsLogo.height + 15 : 0
+        readonly property real logoWidth: hasLogo ? creditsLogo.width + 20 : 0
+        readonly property real logoHeight: hasLogo ? creditsLogo.height + 15 : 0
         readonly property real textHeight: hasText ? creditsText.height + Style.spacing : 0
 
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        width: (creditsLogo.visible ? logoWidth : Style.spacing) + (hasText ? creditsText.width + Style.spacing : 0)
+        width: (hasLogo ? logoWidth : Style.spacing) + (hasText ? creditsText.width + Style.spacing : 0)
         height: Math.max(logoHeight, textHeight)
-        visible: creditsLogo.visible || hasText
+        visible: hasLogo || hasText
         color: "#A0000000"
         radius: Style.spacing
 
         Image {
             id: creditsLogo
-            visible: credits.logo !== ""
+            visible: credits.hasLogo
             x: 10
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 5
@@ -220,7 +222,7 @@ Control {
             anchors.right: parent.right
             anchors.rightMargin: Style.spacing
             // in line with the letters of the logo; lines taller than it are in the middle
-            readonly property bool byLogo: creditsLogo.visible && credits.textHeight <= credits.logoHeight
+            readonly property bool byLogo: credits.hasLogo && credits.textHeight <= credits.logoHeight
             anchors.verticalCenter: byLogo ? creditsLogo.verticalCenter : parent.verticalCenter
             anchors.verticalCenterOffset: byLogo ? -1 : 0
             // two lines on a narrow map, the bottom bar keeps its place
