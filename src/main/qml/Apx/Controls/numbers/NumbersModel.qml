@@ -273,7 +273,8 @@ ObjectModel {
         if (c.status === Component.Ready) {
             var obj = c.createObject(ui.window,{
                                          "defaults": model.defaults,
-                                         "settingsName": model.settingsName
+                                         "settingsName": model.settingsName,
+                                         "tiles": model.tiles
                                      })
             popup=obj
             popup.accepted.connect(loadSettings)
