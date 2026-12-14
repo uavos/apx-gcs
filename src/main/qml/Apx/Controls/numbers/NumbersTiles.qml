@@ -31,8 +31,9 @@ RowLayout {
     spacing: Style.spacing
 
     property real itemSize: Style.buttonSize
-    readonly property real tileHeight: itemSize*3
-    readonly property real tileWidth: tileHeight*1.85
+    // one more line below the value when some number of the set shows nautical units
+    readonly property real tileHeight: itemSize*(numbersModel.nauticalRow?3.7:3)
+    readonly property real tileWidth: itemSize*5.55
 
     property bool showEditButton: true
     property alias settingsName: numbersModel.settingsName
@@ -51,6 +52,7 @@ RowLayout {
         id: numbersModel
         itemHeight: control.tileHeight
         itemWidth: control.tileWidth
+        unitSize: control.itemSize
         tiles: true
     }
 

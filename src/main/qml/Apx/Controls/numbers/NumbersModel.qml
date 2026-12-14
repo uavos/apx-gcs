@@ -43,6 +43,10 @@ ObjectModel {
     // show numbers as tiles with history charts (NumbersTile) of this width
     property bool tiles: false
     property real itemWidth: itemHeight*2
+    // tiles: size of the tile contents
+    property real unitSize: itemHeight/3
+    // tiles: some number of the shown set has the second line with nautical units
+    property bool nauticalRow: false
 
     property string settingsName: "default"
 
@@ -156,6 +160,12 @@ ObjectModel {
         }
         clearObjList()
         model.clear()
+        var nautical=false
+        for(var k in list){
+            if(list[k].nautical===true || list[k].nautical==="true")
+                nautical=true
+        }
+        nauticalRow=model.tiles && nautical
         model.minimumWidth=itemHeight*3
         var eventObjects=[]
         for(var i in list){
@@ -218,8 +228,11 @@ ObjectModel {
             }*/
 
             obj.height=Qt.binding(function(){return itemHeight})
-            if(model.tiles)
+            if(model.tiles){
                 obj.width=Qt.binding(function(){return itemWidth})
+                obj.unitSize=Qt.binding(function(){return unitSize})
+                obj.nauticalRow=Qt.binding(function(){return nauticalRow})
+            }
             for(var p in n){
                 if(p==="visible")continue
                 if(typeof(obj[p])=='undefined')continue

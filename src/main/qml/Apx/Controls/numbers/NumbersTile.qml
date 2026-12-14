@@ -25,7 +25,7 @@ import Apx.Common
 
 import APX.Charts
 
-// A number shown as a tile: title, value, change over the time window and a history chart.
+// A number shown as a tile: title, value, rate of change and a history chart.
 // Created by NumbersModel instead of NumbersItem, so alerts, actions and averaging are the same.
 NumbersItem {
     id: control
@@ -37,6 +37,57 @@ NumbersItem {
     readonly property real trendWindow: {
         var t=parseFloat(trend)
         return t>0?t:60
+    }
+
+    // the rate of change is measured over this time [s], "ratet" of the number config
+    property var ratet: 0
+    readonly property real rateWindow: {
+        var t=parseFloat(ratet)
+        return t>0?t:10
+    }
+
+    // a third of the normal tile height: all sizes of the contents are based on it
+    property real unitSize: height/3
+
+    // units of the value, known for numbers bound to a single fact.
+    // Shown small after the value; long units of derived values do not fit.
+    readonly property string units: (fact && fact.units)?fact.units:""
+    readonly property bool unitsShown: units!=="" && units.length<=5
+    // the text of a fact (a number without precision) ends with the same units: show them once
+    readonly property string valueShown: {
+        var s=String(value)
+        if(unitsShown && s.toLowerCase().endsWith(units.toLowerCase()))
+            s=s.slice(0, s.length-units.length).trim()
+        return s.toUpperCase()
+    }
+
+    // "nautical" of the number config: the second line shows the value in nautical units
+    property var nautical: false
+    readonly property bool nauticalOn: nautical===true || nautical==="true"
+    // the second line exists in all tiles of the panel, so the charts have the same height
+    property bool nauticalRow: false
+    // Digits follow the precision of the value, shifted by the size of the unit to keep
+    // the same resolution: a foot per minute is 200 times finer than a meter per second,
+    // a nautical mile is 1852 times coarser than a meter.
+    readonly property string nauticalText: {
+        if(!nauticalOn || !fact) return ""
+        var v=Number(chartValue)
+        if(!isFinite(v)) return ""
+        var n=fact.name
+        var p=valuePrecision
+        switch(units){
+        case "m/s":
+            if(n==="vspeed" || n==="vse")
+                return (v*196.850394).toFixed(Math.max(0, p-2))+" ft/min"
+            return (v*1.943844).toFixed(p)+" kts"
+        case "m":
+            if(["altitude","hmsl","agl","laser","radio","sonic","adj"].indexOf(n)>=0)
+                return (v*3.28084).toFixed(p)+" ft"
+            return (v/1852).toFixed(Math.min(6, p+3))+" nm"
+        case "km":
+            return (v*0.539957).toFixed(p)+" nm"
+        }
+        return ""
     }
 
     // the chart history is kept by NumbersModel when the items are recreated:
@@ -61,6 +112,9 @@ NumbersItem {
     // the background is colored: the chart goes white
     readonly property bool attention: active || warning || error
     property color chartColor: attention?"#fff":"#5b9bf8"
+    // rate of change: the arrow shows the direction, rising is green, falling and steady are gray.
+    // Red and orange are left for alarms and warnings.
+    property color risingColor: attention?textColor:"#7fd17f"
 
     normalColor: "#d9141a20"
 
@@ -74,7 +128,7 @@ NumbersItem {
 
     background: Rectangle {
         color: control.color
-        radius: control.height*0.06
+        radius: control.unitSize*0.18
         border.width: 1
         border.color: (control.enabled && control.hovered)?"#60ffffff":"#20ffffff"
     }
@@ -82,18 +136,20 @@ NumbersItem {
     contentComponent: Component {
         Item {
             id: content
-            readonly property real margin: control.height*0.07
-            readonly property real smallSize: control.height*0.2
+            readonly property real margin: control.unitSize*0.21
+            readonly property real smallSize: control.unitSize*0.6
 
-            // change of the value over the collected history
-            readonly property string deltaText: {
-                var d=spark.delta
-                if(!isFinite(d)) return ""
-                var s=Math.abs(d).toFixed(control.valuePrecision)
+            // change of the value per second, one digit more than the value shows;
+            // no sign: the direction is the arrow
+            readonly property string rateText: {
+                var r=spark.rate
+                if(!isFinite(r)) return ""
+                var s=Math.abs(r).toFixed(control.valuePrecision+1)
                 if(Number(s)===0) return ""
-                return (d>0?"+":"-")+s
+                return s+"/s"
             }
-            readonly property int deltaSign: deltaText===""?0:(spark.delta>0?1:-1)
+            readonly property int rateSign: rateText===""?0:(spark.rate>0?1:-1)
+            readonly property color rateColor: rateSign>0?control.risingColor:control.textColor
 
             function saveHistory() { return spark.history() }
             function restoreHistory(h) { spark.setHistory(h) }
@@ -102,7 +158,7 @@ NumbersItem {
                 id: titleText
                 anchors.left: parent.left
                 anchors.top: parent.top
-                anchors.right: deltaRow.left
+                anchors.right: rateRow.left
                 anchors.leftMargin: content.margin
                 anchors.topMargin: content.margin*0.6
                 anchors.rightMargin: content.margin
@@ -114,28 +170,28 @@ NumbersItem {
             }
 
             Row {
-                id: deltaRow
+                id: rateRow
                 anchors.right: parent.right
                 anchors.rightMargin: content.margin
                 anchors.verticalCenter: titleText.verticalCenter
                 spacing: content.margin*0.4
-                visible: spark.count>0
+                visible: isFinite(spark.rate)
                 MaterialIcon {
                     anchors.verticalCenter: parent.verticalCenter
                     size: content.smallSize
-                    color: control.textColor
-                    name: content.deltaSign>0
+                    color: content.rateColor
+                    name: content.rateSign>0
                           ? "trending-up"
-                          : content.deltaSign<0
+                          : content.rateSign<0
                             ? "trending-down"
                             : "trending-neutral"
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     visible: text!==""
-                    text: content.deltaText
+                    text: content.rateText
                     font: apx.font_narrow(content.smallSize)
-                    color: control.textColor
+                    color: content.rateColor
                     textFormat: Text.PlainText
                 }
             }
@@ -143,13 +199,39 @@ NumbersItem {
             Text {
                 id: valueText
                 anchors.left: parent.left
-                anchors.right: parent.right
                 anchors.top: titleText.bottom
                 anchors.leftMargin: content.margin
-                anchors.rightMargin: content.margin
                 anchors.topMargin: -content.margin*0.5
-                text: control.value.toUpperCase()
-                font: apx.font_narrow(control.height*0.36)
+                width: Math.min(implicitWidth, parent.width-content.margin*2-unitsText.width)
+                text: control.valueShown
+                font: apx.font_narrow(control.unitSize*1.08)
+                color: control.valueColor
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+            }
+            Text {
+                id: unitsText
+                anchors.left: valueText.right
+                anchors.baseline: valueText.baseline
+                leftPadding: content.margin*0.3
+                visible: control.unitsShown
+                width: visible?implicitWidth:0
+                text: control.units
+                font: apx.font_narrow(content.smallSize)
+                color: control.textColor
+                textFormat: Text.PlainText
+            }
+            Text {
+                id: nauticalText
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: valueText.baseline
+                anchors.leftMargin: content.margin
+                anchors.rightMargin: content.margin
+                anchors.topMargin: content.margin*0.3
+                visible: control.nauticalRow
+                text: control.nauticalText
+                font: apx.font_narrow(content.smallSize*0.95)
                 color: control.valueColor
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
@@ -160,15 +242,16 @@ NumbersItem {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.top: valueText.baseline
+                anchors.top: control.nauticalRow?nauticalText.bottom:valueText.baseline
                 anchors.leftMargin: 1
                 anchors.rightMargin: 1
                 anchors.bottomMargin: 1
-                anchors.topMargin: content.margin*0.5
+                anchors.topMargin: control.nauticalRow?0:content.margin*0.5
 
                 value: Number(control.chartValue)
                 window: control.trendWindow
                 resolution: 120
+                rateWindow: control.rateWindow
                 // sensor noise around the last displayed digit stays flat
                 minimumSpan: Math.pow(10, 1-control.valuePrecision)
                 color: control.chartColor
