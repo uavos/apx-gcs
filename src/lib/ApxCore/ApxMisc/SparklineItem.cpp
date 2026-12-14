@@ -98,12 +98,18 @@ SparklineItem::SparklineItem(QQuickItem *parent)
     setFlag(ItemHasContents, true);
     m_timer.setTimerType(Qt::CoarseTimer);
     connect(&m_timer, &QTimer::timeout, this, &SparklineItem::sample);
+
+    m_clock.start();
+    m_rateTimer.setTimerType(Qt::CoarseTimer);
+    m_rateTimer.setInterval(250);
+    connect(&m_rateTimer, &QTimer::timeout, this, &SparklineItem::updateRate);
 }
 
 void SparklineItem::componentComplete()
 {
     QQuickItem::componentComplete();
     updateTimer();
+    m_rateTimer.start();
 }
 
 void SparklineItem::updateTimer()
@@ -128,6 +134,15 @@ void SparklineItem::setValue(double v)
     m_bucketCount++;
     if (v == m_value)
         return;
+
+    // value changes for the rate: not more than 200 per window
+    const qint64 now = m_clock.elapsed();
+    const qint64 gap = std::max<qint64>(20, std::llround(m_rateWindow * 1000.0 / 200.0));
+    if (m_changes.size() >= 2 && now - m_changes.last().time < gap)
+        m_changes.last().value = v;
+    else
+        m_changes.append({now, v});
+
     m_value = v;
     emit valueChanged();
     emit deltaChanged();
@@ -160,12 +175,50 @@ void SparklineItem::clear()
     m_bucketCount = 0;
     const bool hadSamples = !m_samples.isEmpty();
     m_samples.clear();
+    m_changes.clear(); // starts again from the value known at the next rate update
     if (m_timer.isActive())
         m_timer.start(); // restart the current bucket
     if (hadSamples)
         emit countChanged();
     emit deltaChanged();
+    if (std::isfinite(m_rate)) {
+        m_rate = qQNaN();
+        emit rateChanged();
+    }
     markDirty();
+}
+
+void SparklineItem::setRateWindow(double v)
+{
+    if (!(v > 0) || qFuzzyCompare(m_rateWindow, v))
+        return;
+    m_rateWindow = v;
+    emit rateWindowChanged();
+    updateRate();
+}
+
+// rate = (value now - value at the window start) / window. While less than the
+// window is known the rate is taken over the known time, from one second of data.
+void SparklineItem::updateRate()
+{
+    double rate = qQNaN();
+    if (std::isfinite(m_value)) {
+        const qint64 now = m_clock.elapsed();
+        const qint64 window = std::max<qint64>(1, std::llround(m_rateWindow * 1000.0));
+        if (m_changes.isEmpty())
+            m_changes.append({now, m_value});
+        // keep one change at or before the window start: the value held at that moment
+        while (m_changes.size() >= 2 && m_changes[1].time <= now - window)
+            m_changes.removeFirst();
+        const Change &base = m_changes.first();
+        const qint64 span = std::min(window, now - base.time);
+        if (span >= std::min<qint64>(window, 1000))
+            rate = (m_value - base.value) * 1000.0 / span;
+    }
+    if (rate == m_rate || (std::isnan(rate) && std::isnan(m_rate)))
+        return;
+    m_rate = rate;
+    emit rateChanged();
 }
 
 QVariantMap SparklineItem::history() const
@@ -174,7 +227,17 @@ QVariantMap SparklineItem::history() const
     samples.reserve(m_samples.size());
     for (const double v : m_samples)
         samples.append(v);
-    return {{"window", m_window}, {"resolution", m_resolution}, {"samples", samples}};
+    // value changes of the rate window as pairs of age [ms] and value
+    QVariantList changes;
+    const qint64 now = m_clock.elapsed();
+    for (const auto &c : m_changes) {
+        changes.append(now - c.time);
+        changes.append(c.value);
+    }
+    return {{"window", m_window},
+            {"resolution", m_resolution},
+            {"samples", samples},
+            {"rate", changes}};
 }
 
 void SparklineItem::setHistory(const QVariantMap &v)
@@ -191,6 +254,18 @@ void SparklineItem::setHistory(const QVariantMap &v)
         samples.clear();
     else
         samples = resampled(samples, window / resolution);
+
+    m_changes.clear();
+    const QVariantList changes = v.value("rate").toList();
+    const qint64 now = m_clock.elapsed();
+    for (qsizetype i = 0; i + 1 < changes.size(); i += 2) {
+        const double value = changes.at(i + 1).toDouble();
+        if (std::isfinite(value))
+            m_changes.append({now - changes.at(i).toLongLong(), value});
+    }
+    if (std::isfinite(m_value) && !m_changes.isEmpty() && m_changes.last().value != m_value)
+        m_changes.append({now, m_value});
+    updateRate();
 
     const auto size = m_samples.size();
     m_samples = samples;

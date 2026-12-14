@@ -22,6 +22,7 @@
 #pragma once
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QList>
 #include <QQuickItem>
 #include <QTimer>
@@ -64,6 +65,12 @@ class SparklineItem : public QQuickItem
     // time covered by the collected history [s]
     Q_PROPERTY(double span READ span NOTIFY countChanged)
 
+    // the rate of change is measured over this time [s]
+    Q_PROPERTY(double rateWindow READ rateWindow WRITE setRateWindow NOTIFY rateWindowChanged)
+    // change of the value per second over the rate window, NaN until a second of data is known.
+    // Independent of the chart window and resolution, refreshed a few times per second.
+    Q_PROPERTY(double rate READ rate NOTIFY rateChanged)
+
 public:
     explicit SparklineItem(QQuickItem *parent = nullptr);
 
@@ -84,6 +91,10 @@ public:
     double fillOpacity() const { return m_fillOpacity; }
     void setFillOpacity(double v);
 
+    double rateWindow() const { return m_rateWindow; }
+    void setRateWindow(double v);
+    double rate() const { return m_rate; }
+
     int count() const { return static_cast<int>(m_samples.size()); }
     double delta() const;
     double span() const;
@@ -91,7 +102,7 @@ public:
     // forget the history (not the current value), i.e. when another unit is selected
     Q_INVOKABLE void clear();
 
-    // collected history to move it into another item: {window, resolution, samples}
+    // collected history to move it into another item: {window, resolution, samples, rate}
     Q_INVOKABLE QVariantMap history() const;
     // take the history of another item, resampled to the window and resolution of this one
     Q_INVOKABLE void setHistory(const QVariantMap &v);
@@ -107,6 +118,8 @@ signals:
     void fillOpacityChanged();
     void countChanged();
     void deltaChanged();
+    void rateWindowChanged();
+    void rateChanged();
 
 protected:
     QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
@@ -115,6 +128,7 @@ protected:
 
 private slots:
     void sample();
+    void updateRate();
 
 private:
     void updateTimer();
@@ -134,6 +148,19 @@ private:
     QColor m_color{0x5b, 0x9b, 0xf8};
     double m_lineWidth{1.5};
     double m_fillOpacity{0.35};
+
+    // value changes of the last rate window, oldest first. The first one may be older
+    // than the window: it is the value at the window start.
+    struct Change
+    {
+        qint64 time; // [ms] of m_clock
+        double value;
+    };
+    QList<Change> m_changes;
+    QElapsedTimer m_clock;
+    QTimer m_rateTimer;
+    double m_rateWindow{10};
+    double m_rate{qQNaN()};
 
     QTimer m_timer;
     bool m_dirty{true};
