@@ -48,6 +48,7 @@ void AppPrefs::saveFile(const QString &name, const QString &v)
         apxMsgW() << file.errorString();
     }
     file.close();
+    emit fileChanged(name);
 }
 QString AppPrefs::loadFile(const QString &name, const QString &defaultValue)
 {
@@ -72,7 +73,12 @@ QStringList AppPrefs::files(const QString &nameFilter) const
 bool AppPrefs::removeFile(const QString &name)
 {
     QFile file(AppDirs::prefs().absoluteFilePath(name));
-    return !file.exists() || file.remove();
+    if (!file.exists())
+        return true;
+    if (!file.remove())
+        return false;
+    emit fileChanged(name);
+    return true;
 }
 
 void AppPrefs::saveValue(const QString &name, const QVariant &v, const QString &path)

@@ -91,7 +91,30 @@ ObjectModel {
                 console.warn("Can't parse numbers.json: "+e)
             }
         }
+        // keep the items (and their history) when nothing has changed for this panel
+        var listJson=JSON.stringify(list)
+        if(loaded && listJson===loadedList)
+            return
+        loaded=true
+        loadedList=listJson
         updateNumbers(list)
+    }
+
+    property bool loaded: false
+    property string loadedList
+
+    // sets are shared by all panels: reload when any panel saves them.
+    // The editor writes several files and the active set in one go, reload once after that.
+    property Connections prefsConnection: Connections {
+        target: application.prefs
+        function onFileChanged(name) {
+            if(name.startsWith("numbers"))
+                reloadTimer.restart()
+        }
+    }
+    property Timer reloadTimer: Timer {
+        interval: 1
+        onTriggered: model.loadSettings()
     }
 
     Component.onCompleted: {
