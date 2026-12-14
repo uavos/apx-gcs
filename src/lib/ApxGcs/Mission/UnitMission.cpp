@@ -387,6 +387,8 @@ void UnitMission::uploadMission()
     geoCheck->update();
     if (geoCheck->denied())
         unit->message(tr("Mission path crosses deny zones"), AppNotify::Warning);
+    if (f_rw->size() <= 0)
+        unit->message(tr("Mission has no runway"), AppNotify::Warning);
     unit->protocol()->mission()->updateMission(toJson());
 }
 void UnitMission::downloadMission()
