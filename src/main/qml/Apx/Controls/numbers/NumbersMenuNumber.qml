@@ -206,6 +206,13 @@ Fact {
         visible: mAvg.value
         onValueChanged: updateDescr()
     }
+    Fact {
+        name: "trend"
+        title: qsTr("Trend window")
+        descr: qsTr("History of the tile chart in seconds, 60 by default")
+        flags: Fact.Text
+        onValueChanged: updateDescr()
+    }
     //actions
     Fact {
         flags: (Fact.Action | Fact.Apply)

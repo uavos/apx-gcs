@@ -40,6 +40,10 @@ ObjectModel {
     property bool light: false
     property bool fixedWidth: false
 
+    // show numbers as tiles with history charts (NumbersTile) of this width
+    property bool tiles: false
+    property real itemWidth: itemHeight*2
+
     property string settingsName: "default"
 
 
@@ -117,6 +121,16 @@ ObjectModel {
 
     function updateNumbers(list)
     {
+        // tiles keep the history of their charts when they are recreated
+        var history={}
+        for(var h in objList){
+            var o=objList[h]
+            if(!(o && o.historyKey && o.saveHistory))
+                continue
+            if(!history[o.historyKey])
+                history[o.historyKey]=[]
+            history[o.historyKey].push(o.saveHistory())
+        }
         clearObjList()
         model.clear()
         model.minimumWidth=itemHeight*3
@@ -124,7 +138,7 @@ ObjectModel {
         for(var i in list){
             var n=list[i]
             //console.log(n.bind)
-            var s="import QtQuick; NumbersItem {"
+            var s="import QtQuick; "+(model.tiles?"NumbersTile":"NumbersItem")+" {"
             s+="light: "+light+";"
             s+="fixedWidth: "+model.fixedWidth+";"
 
@@ -145,6 +159,8 @@ ObjectModel {
             }else{
                 s+="property var v: "+n.bind+";"
             }
+            if(model.tiles)
+                s+="chartValue: "+(avg?"(avgValue===undefined?v:avgValue)":"v")+";"
             if(avg){
                 s+="avgEnabled: true;"
                 s+="avgWindow: "+avgt+";"
@@ -179,11 +195,19 @@ ObjectModel {
             }*/
 
             obj.height=Qt.binding(function(){return itemHeight})
+            if(model.tiles)
+                obj.width=Qt.binding(function(){return itemWidth})
             for(var p in n){
                 if(p==="visible")continue
                 if(typeof(obj[p])=='undefined')continue
                 if(n[p]==="")continue
                 obj[p]=n[p]
+            }
+            if(model.tiles){
+                obj.historyKey=n.bind+"|"+(avg?avgt:"")
+                var saved=history[obj.historyKey]
+                if(saved && saved.length>0)
+                    obj.restoreHistory(saved.shift())
             }
             objList.push(obj)
             if(n.visible === false)
