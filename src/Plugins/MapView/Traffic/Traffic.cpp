@@ -159,9 +159,12 @@ static double firstConflict(const QPointF &r0, const QPointF &v, double r0k, dou
 // function of (t1, t2), and so is the larger of the two: its minimum over the box is found
 // by a golden section search in t1 with an exact golden section search in t2 inside (a
 // convex function restricted to a line is convex), no grid. The cones overlap when the
-// minimum is below zero
+// minimum is below zero. Then t2 is the earliest moment the unit is inside the overlap
+// (the smallest t2 with a gap below zero for some t1: the root of the convex least gap
+// over t1 as a function of t2, by bisection down from the deepest overlap) and t1 the
+// moment of the aircraft there: the yellow is sorted and labelled by t2
 static bool conesOverlap(const QPointF &r0, const Motion &ma, const Motion &mo, double sinA,
-                         double dAlt, double ageS, double T)
+                         double dAlt, double ageS, double T, double &t1, double &t2)
 {
     const double spdA = std::hypot(ma.v.x(), ma.v.y()), spdO = std::hypot(mo.v.x(), mo.v.y());
     const double ka = spdA * sinA + ma.disc, ko = spdO * sinA;
@@ -175,7 +178,7 @@ static bool conesOverlap(const QPointF &r0, const Motion &ma, const Motion &mo, 
         double z = qAbs(dAlt + ma.vs * t1 - mo.vs * t2) - (kza * t1 + kzo * t2);
         return qMax(h, z);
     };
-    // the golden section minimum of a convex f on [0, T]
+    // the golden section minimum of a convex f on [0, T]: the value and where
     auto minimize = [&](auto f) {
         const double g = (std::sqrt(5.0) - 1) / 2;
         double lo = 0, hi = T, x1 = hi - g * (hi - lo), x2 = lo + g * (hi - lo);
@@ -189,10 +192,34 @@ static bool conesOverlap(const QPointF &r0, const Motion &ma, const Motion &mo, 
                 x2 = lo + g * (hi - lo); f2 = f(x2);
             }
         }
-        return qMin(qMin(f1, f2), qMin(f(0.0), f(T)));
+        QPair<double, double> best{f1, x1};
+        for (auto c : {QPair<double, double>{f2, x2}, {f(0.0), 0.0}, {f(T), T}})
+            if (c.first < best.first)
+                best = c;
+        return best;
     };
-    double best = minimize([&](double t1) { return minimize([&](double t2) { return gap(t1, t2); }); });
-    return best < 0;
+    // the least gap over t1 for a given t2, and the t1 of it
+    auto least = [&](double b) { return minimize([&](double a) { return gap(a, b); }); };
+    auto deepest = minimize([&](double b) { return least(b).first; });
+    if (deepest.first >= 0)
+        return false;
+    // the earliest t2 inside the overlap: least(t2) is convex with a negative minimum at
+    // deepest.second, so it crosses zero once before it (unless inside from the start)
+    double lo = 0, hi = deepest.second;
+    if (least(lo).first < 0) {
+        hi = lo;
+    } else {
+        for (int i = 0; i < 30; ++i) {
+            double mid = (lo + hi) / 2;
+            if (least(mid).first < 0)
+                hi = mid;
+            else
+                lo = mid;
+        }
+    }
+    t2 = hi;
+    t1 = least(hi).second;
+    return true;
 }
 
 // readsb style traffic around a point, no key
@@ -896,7 +923,8 @@ void Traffic::onAdsbReply()
                 && (qIsNaN(a.dAltM) || qAbs(a.dAltM) < own_dist_m);
         // the alerts are relative to the unit: none with the map center as the origin.
         // red: the slices of the two cones at the same moment overlap (tau the first
-        // moment), yellow: the cones overlap, the timing apart
+        // moment), yellow: the cones overlap, the timing apart (tau the moment the unit
+        // reaches the overlap: when we are where the aircraft could be)
         if (!predict || a.own || a.onGround) {
             a.tauS = qInf();
             a.level = 0;
@@ -907,10 +935,15 @@ void Traffic::onAdsbReply()
                        + m.disc;
             a.tauS = firstConflict(QPointF(rx, ry), m.v - own.v, m.disc * a.posAgeS, k, a.dAltM,
                                    m.vs - own.vs, k * spread_vert_k, T);
-            a.level = !qIsInf(a.tauS) ? 2
-                      : conesOverlap(QPointF(rx, ry), m, own, sinA, a.dAltM, a.posAgeS, T)
-                          ? 1
-                          : 0;
+            double t1 = 0, t2 = 0;
+            if (!qIsInf(a.tauS)) {
+                a.level = 2;
+            } else if (conesOverlap(QPointF(rx, ry), m, own, sinA, a.dAltM, a.posAgeS, T, t1, t2)) {
+                a.level = 1;
+                a.tauS = t2;
+            } else {
+                a.level = 0;
+            }
         }
         list.append(a);
     }
