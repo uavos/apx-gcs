@@ -46,8 +46,10 @@ Control {
 
     signal mapBackgroundItemLoaded(var item)
 
-    // width of the map credit in the bottom right corner, for the controls to leave it free
-    readonly property real creditsWidth: credits.visible ? credits.width + Style.spacing : 0
+    // height of the credit strip at the bottom, for the controls to stand on it: they are
+    // translucent, the strip is seen behind a part of them otherwise.
+    // The padding of the control is not for that: the main layout sets it
+    readonly property real creditsHeight: credits.visible ? credits.height : 0
 
     //internal
     property var mapPlugin: apx.tools.missionplanner
@@ -69,10 +71,16 @@ Control {
         var prefs = mapPlugin.prefs
         tiles.setMap(prefs.provider.text, prefs.maptype.text)
 
-        // what there is to choose of, and names of before replaced with what they are resolved to
+        // what there is to choose of
         prefs.provider.enumStrings = tiles.mapProviders
         prefs.maptype.enumStrings = tiles.mapTypes
-        if(prefs.provider.text !== tiles.mapProvider) prefs.provider.value = tiles.mapProvider
+
+        // A provider chosen may be not there now: its plugin waits for an update, the drive with
+        // its file is not connected. The default map is drawn then, and the choice is left as it
+        // is: it is drawn again as soon as the provider is back, see onMapsChanged
+        if(prefs.provider.text !== tiles.mapProvider) return
+
+        // a map type the provider has not is replaced with the one drawn
         if(prefs.maptype.text !== tiles.mapType) prefs.maptype.value = tiles.mapType
     }
 
@@ -177,68 +185,44 @@ Control {
 
     }
 
-    // credit of the map drawn: its provider's terms ask for it, always on the map
+    // credit of the map drawn: its provider's terms ask for it, always on the map.
+    // A part of the map, not of the controls: a strip over the map (the background, z is -1)
+    // and under everything else
     Rectangle {
         id: credits
-        z: 100
+        z: -0.5
         readonly property string attribution: tiles ? tiles.mapAttribution : ""
         readonly property string notice: tiles ? tiles.mapNotice : ""
-        readonly property string logo: tiles ? tiles.mapLogo : ""
-        // what there is to show, not what is shown: an item of a hidden one says it is not visible
-        readonly property bool hasLogo: logo !== ""
-        readonly property bool hasText: creditsText.text !== ""
 
-        // the logo of a provider is as it is given: its height, and the room kept around it,
-        // 10 at the sides and above and 5 below, are set by its terms
-        readonly property real logoWidth: hasLogo ? creditsLogo.width + 20 : 0
-        readonly property real logoHeight: hasLogo ? creditsLogo.height + 15 : 0
-        readonly property real textHeight: hasText ? creditsText.height + Style.spacing : 0
-
+        anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        width: (hasLogo ? logoWidth : Style.spacing) + (hasText ? creditsText.width + Style.spacing : 0)
-        height: Math.max(logoHeight, textHeight)
-        visible: hasLogo || hasText
-        color: "#A0000000"
-        radius: Style.spacing
-
-        Image {
-            id: creditsLogo
-            visible: credits.hasLogo
-            x: 10
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 5
-            height: 18
-            width: implicitHeight > 0 ? Math.round(height*implicitWidth/implicitHeight) : 0
-            // drawn of the vector picture at the size shown
-            sourceSize.height: height
-            source: credits.logo ? "../icons/" + credits.logo + ".svg" : ""
-            Accessible.role: Accessible.Graphic
-            Accessible.name: "Google Maps"
-        }
+        height: creditsText.height + 2
+        visible: creditsText.text !== ""
+        color: "#80000000"
 
         Text {
             id: creditsText
+            anchors.left: parent.left
             anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: Style.spacing
             anchors.rightMargin: Style.spacing
-            // in line with the letters of the logo; lines taller than it are in the middle
-            readonly property bool byLogo: credits.hasLogo && credits.textHeight <= credits.logoHeight
-            anchors.verticalCenter: byLogo ? creditsLogo.verticalCenter : parent.verticalCenter
-            anchors.verticalCenterOffset: byLogo ? -1 : 0
-            // two lines on a narrow map, the bottom bar keeps its place
-            width: Math.min(implicitWidth, control.width*0.45)
+            anchors.bottomMargin: 1
+            // more lines on a narrow map: the credit is to be shown in full
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignRight
             textFormat: Text.StyledText
-            font: apx.font_narrow(Style.fontSize)
+            // as the text of the map scale
+            font: apx.font_narrow(Style.buttonSize*0.38)
             color: "#fff"
             linkColor: "#9cf"
             text: {
-                var lines = []
+                var parts = []
                 // why no tiles are drawn: a key not set, a server that refused
-                if(credits.notice) lines.push("<font color='#fc6'>" + credits.notice + "</font>")
-                if(credits.attribution) lines.push(credits.attribution)
-                return lines.join("<br>")
+                if(credits.notice) parts.push("<font color='#fc6'>" + credits.notice + "</font>")
+                if(credits.attribution) parts.push(credits.attribution)
+                return parts.join(" · ")
             }
             onLinkActivated: (link) => Qt.openUrlExternally(link)
         }

@@ -34,8 +34,8 @@ static QList<TileMap> maps()
     const QString esriNames = QStringLiteral(
         "HERE, Garmin, © OpenStreetMap contributors, GIS User Community");
     const QString esriImagery = QStringLiteral("Vantor, Earthstar Geographics");
-    // Google: its logo is drawn, see TileLoader::mapLogo, and the copyright of the data in view
-    const QString google;
+    // the copyright of the data in view is added, see TileLoader::mapAttribution
+    const QString google = QStringLiteral("Google Maps");
     return {
         {"esri",
          "hybrid",

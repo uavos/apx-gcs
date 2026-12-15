@@ -15,6 +15,8 @@ settings (`Preferences` of the Mission Planner): `Tiles provider` and `Map type`
 | `google` | hybrid, satellite, roadmap, terrain | Google API key |
 
 The default map is `esri` `hybrid`: Esri World Imagery with places and roads named over it.
+It is drawn too while the provider chosen is not there (its plugin is not loaded, the drive with
+its file is not connected): the choice is kept, and drawn again once the provider is back.
 
 ## Providers of other plugins
 
@@ -40,12 +42,10 @@ a locked keychain asks to unlock it then.
 
 ## Credits
 
-The credit of the map is always shown at the bottom of the map view, as the terms of every
-provider ask. A reason for no tiles is shown there too: a key not set, a server that refused.
-For the maps of Google it is the Google Maps logo and the copyright of the data in view, asked
-of Google as the view changes. The logo is the one Google gives for that, as it is: the
-plain white one on the dark of the credit, 18 pixels high, with the space around it that Google
-asks for.
+The credit of the map is always shown, as the terms of every provider ask: a strip at the bottom
+of the map, under the controls of the map view. A reason for no tiles is shown there too: a key
+not set, a server that refused. For the maps of Google it is `Google Maps` and the copyright of
+the data in view, asked of Google as the view changes.
 
 ## Tiles kept on disk
 
