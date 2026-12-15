@@ -32,10 +32,8 @@ import Apx.Common
 // (the airborne ones, the ground traffic of an airport is left out) at their reported
 // positions extrapolated by velocity between the ADS-B replies
 // (smoothed, no jumps), with the velocity vector (60 s), an altitude stem down to the
-// sea level and a label. The cones (Traffic::reachVolume) of the unit and of the threats
-// are drawn as a stack of time slices (the altitude band of each as a top and a bottom
-// ring joined by the corner edges) with a wave: on every reply the live slice sweeps the
-// horizon in ~1 s and turns red from the moment the slices overlap (tauS).
+// sea level and a label. The cones (Traffic::reachVolume) of the unit and of the
+// highlighted aircraft are drawn as solids, colored by the alert level.
 // Orbit camera: left drag rotates, wheel zooms, right (or shift) drag pans,
 // double click resets. A click on an aircraft highlights it (as on the radar).
 // The canvas is painted at a resolution that follows the paint time and a frame waits
@@ -85,14 +83,6 @@ Item {
     property bool fitted: false
     readonly property real distMin: 2000
     readonly property real distMax: 300000
-
-    // time of the live reachability slice, s: a wave sweeps the volumes from 0 to the
-    // horizon in ~1 s (ease out) on every ADS-B reply; the wave of an aircraft and the
-    // own one turn red from the moment the wave time reaches its tauS (the slices
-    // intersect from there on)
-    property real sliceT: 0
-    readonly property bool playing: true
-    property double waveStartMs: 0
 
     // smoothed display positions by hex and the reachability volumes cache
     property var smoothPos: ({})
@@ -165,8 +155,6 @@ Item {
                 v[a.hex] = traffic.reachVolume(a.hex)
         }
         volumes = v
-        if (playing)
-            waveStartMs = Date.now() // restart the wave on every reply
         if (!fitted)
             fitScene()
     }
@@ -249,10 +237,6 @@ Item {
         var dt = lastFrameMs > 0 ? Math.min((now - lastFrameMs)/1000, 0.1) : 0.033
         lastFrameMs = now
 
-        if (playing && waveStartMs > 0) {
-            var wp = Math.min(Math.max((now - waveStartMs)/1000, 0), 1)
-            sliceT = (1 - Math.pow(1 - wp, 3))*horizonS // ease out, done in ~1 s
-        }
         if (autoRotate)
             camYaw = (camYaw + dt*3) % 360
 
@@ -410,18 +394,8 @@ Item {
             prims.push({ d: up.d, f: function(c) { drawUnit(c, cam, upt, yaw, uAlt) } })
         }
 
-        // the wave of an aircraft turns red once the wave time reaches its tauS,
-        // the own wave with the earliest tauS among the drawn volumes
-        var minTau = Infinity
-        for (var mi = 0; mi < targets.count; ++mi) {
-            var ma = targets.objectAt(mi)
-            if (ma && volumes[ma.hex] && isFinite(ma.tauS))
-                minTau = Math.min(minTau, ma.tauS)
-        }
-
         // own reachability volume
-        addVolume(prims, cam, volumes[""], { x: 0, y: uAlt, z: 0 }, colUnit, true,
-                  sliceT >= minTau ? colRed : colUnit)
+        addVolume(prims, cam, volumes[""], { x: 0, y: uAlt, z: 0 }, colUnit, true)
 
         // the aircraft
         for (var i = 0; i < targets.count; ++i) {
@@ -459,8 +433,7 @@ Item {
 
             // the cone of the highlighted aircraft (clicked)
             if (volumes[a.hex])
-                addVolume(prims, cam, volumes[a.hex], s, col, false,
-                          isFinite(a.tauS) && sliceT >= a.tauS ? colRed : col)
+                addVolume(prims, cam, volumes[a.hex], s, col, false)
 
             // the symbol: the screen angle of the track (or the heading) in this projection
             var ang = 0
@@ -578,15 +551,11 @@ Item {
         } })
     }
 
-    // reachability volume: every slice is its altitude band, a top and a bottom ring
-    // (lo..hi) joined by the corner edges, the slices lofted by the corner edges; the
-    // live (wave) slice is brighter with its side faces, colored liveCol from the moment
-    // the slices intersect
-    // the cone as one solid: the hull of the start (a point, or the disc of a trackless
-    // aircraft) and of the slice at the horizon, every hull vertex at the altitude band of
-    // the slice it comes from; the top and the bottom faces, the walls along the hull and
-    // the dashed path along the middle. The live (wave) slice is a thin ring on it
-    function addVolume(prims, cam, vol, base, col, own, liveCol)
+    // reachability volume: the cone as one solid: the hull of the start (a point, or the
+    // disc of a trackless aircraft) and of the slice at the horizon, every hull vertex at
+    // the altitude band of the slice it comes from; the top and the bottom faces, the
+    // walls along the hull and the dashed path along the middle
+    function addVolume(prims, cam, vol, base, col, own)
     {
         if (!vol || vol.length < 2)
             return
@@ -631,14 +600,6 @@ Item {
                 ctx.stroke()
                 ctx.setLineDash([])
             } })
-        }
-        // the live (wave) slice: a thin ring at the middle of its band
-        var live = sliceAt(vol, sliceT)
-        if (live) {
-            var lc = liveCol === undefined ? col : liveCol
-            var lm = ringWorld(live, base, (live.lo + live.hi)/2)
-            if (lm.length >= 3)
-                addRing(prims, cam, lm, ca(lc, 0.95), ca(lc, own ? 0.06 : 0.1), 1.5)
         }
     }
     // the convex hull of the points (x, z), the extra fields kept (monotone chain)
@@ -711,28 +672,6 @@ Item {
             ctx.stroke()
         } })
     }
-    // the live slice interpolated between the sampled rings
-    function sliceAt(vol, t)
-    {
-        if (!vol || vol.length === 0)
-            return null
-        if (t <= vol[0].t)
-            return vol[0]
-        for (var i = 0; i + 1 < vol.length; ++i) {
-            var a = vol[i], b = vol[i + 1]
-            if (t > b.t)
-                continue
-            if (a.ring.length !== b.ring.length)
-                return b
-            var f = (t - a.t)/(b.t - a.t)
-            var ring = new Array(a.ring.length)
-            for (var k = 0; k < ring.length; ++k)
-                ring[k] = a.ring[k] + (b.ring[k] - a.ring[k])*f
-            return { t: t, ring: ring, lo: a.lo + (b.lo - a.lo)*f, hi: a.hi + (b.hi - a.hi)*f }
-        }
-        return vol[vol.length - 1]
-    }
-
     // velocity vector with a small head
     function makeArrow(p1, p2, col)
     {
