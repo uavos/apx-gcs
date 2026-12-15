@@ -32,14 +32,18 @@ Rectangle {
     property var traffic: apx.tools.traffic
     readonly property real fs: Style.fontSize*0.8
 
-    // columns: icon, GNSS alt, BARO alt, distance, bearing, tau
-    readonly property real wIcon: fs*1.4
-    readonly property real wAlt: fs*4.5
-    readonly property real wDist: fs*4.5
-    readonly property real wBrg: fs*3
-    readonly property real wTau: fs*3
+    // the font of the rows and of the column titles: larger than the header, as far as
+    // the columns (23.4 of the font size with the gaps) fit the width of the panel
+    readonly property real ls: Math.max(fs, Math.min(Style.fontSize, (width - Style.spacing*3 - Style.buttonSize/4)/23.4))
 
-    // the units follow the plugin item, toggled by the button in the header
+    // columns: icon, GNSS alt, BARO alt, distance, bearing, tau
+    readonly property real wIcon: ls*1.4
+    readonly property real wAlt: ls*4.5
+    readonly property real wDist: ls*4.5
+    readonly property real wBrg: ls*3
+    readonly property real wTau: ls*3
+
+    // the units, toggled by the button in the header
     readonly property bool nm: traffic.nautical
     function altText(v)
     {
@@ -84,7 +88,7 @@ Rectangle {
         visible: !traffic.offline
         anchors.left: parent.left
         anchors.right: unitsButton.left
-        anchors.top: parent.top
+        anchors.verticalCenter: unitsButton.verticalCenter
         anchors.margins: Style.spacing
         text: qsTr("Traffic") + "  " + list.count
               + (traffic.unitAltSrc ? "  " + traffic.unitAltSrc + " " + traffic.altText(traffic.unitAltM, nm) : "")
@@ -101,7 +105,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.margins: Style.spacing/2
-        size: Style.buttonSize*0.6
+        size: Style.buttonSize*0.95
         text: nm ? "NM" : "km"
         toolTip: nm ? qsTr("Nautical units, switch to metric") : qsTr("Metric units, switch to nautical")
         textColor: nm ? "#FFC800" : "#ccc"
@@ -113,16 +117,16 @@ Rectangle {
         id: columns
         visible: !traffic.offline
         anchors.left: parent.left
-        anchors.top: header.bottom
+        anchors.top: unitsButton.bottom
         anchors.leftMargin: Style.spacing*2
         anchors.rightMargin: Style.spacing
-        spacing: fs*0.5
+        spacing: ls*0.5
         Item { width: wIcon; height: 1 }
-        Text { width: wAlt; text: "GNSS"; color: "#888"; font: apx.font_narrow(fs) }
-        Text { width: wAlt; text: "BARO"; color: "#888"; font: apx.font_narrow(fs) }
-        Text { width: wDist; text: qsTr("Dist"); color: "#888"; font: apx.font_narrow(fs) }
-        Text { width: wBrg; text: qsTr("Brg"); color: "#888"; font: apx.font_narrow(fs) }
-        Text { width: wTau; text: qsTr("Tau"); color: "#888"; font: apx.font_narrow(fs) }
+        Text { width: wAlt; text: "GNSS"; color: "#888"; font: apx.font_narrow(ls) }
+        Text { width: wAlt; text: "BARO"; color: "#888"; font: apx.font_narrow(ls) }
+        Text { width: wDist; text: qsTr("Dist"); color: "#888"; font: apx.font_narrow(ls) }
+        Text { width: wBrg; text: qsTr("Brg"); color: "#888"; font: apx.font_narrow(ls) }
+        Text { width: wTau; text: qsTr("Tau"); color: "#888"; font: apx.font_narrow(ls) }
     }
 
     ListView {
@@ -148,7 +152,7 @@ Rectangle {
 
         delegate: Rectangle {
             width: list.width - Style.buttonSize/4
-            height: fs*1.4
+            height: ls*1.4
             // our own aircraft (at the unit, model.own) is a grey row, the others are colored by the alert level
             color: model.own ? "#30808080"
                  : model.level===2 ? "#40FF4C00" : "transparent"
@@ -165,7 +169,7 @@ Rectangle {
             Row {
                 anchors.fill: parent
                 anchors.leftMargin: Style.spacing
-                spacing: fs*0.5
+                spacing: ls*0.5
                 // category icon rotated by track, as on the map
                 Item {
                     width: wIcon
@@ -173,17 +177,17 @@ Rectangle {
                     MaterialIcon {
                         anchors.centerIn: parent
                         name: model.icon
-                        size: fs*1.2
+                        size: ls*1.2
                         color: c
                         rotation: model.track
                     }
                 }
-                Text { width: wAlt; text: altText(model.altGeomM); color: c; font: apx.font_narrow(fs); anchors.verticalCenter: parent.verticalCenter }
-                Text { width: wAlt; text: model.onGround ? "GND" : altText(model.altBaroM); color: c; font: apx.font_narrow(fs); anchors.verticalCenter: parent.verticalCenter }
-                Text { width: wDist; text: traffic.distText(model.distKm, nm); color: "#aaa"; font: apx.font_narrow(fs); anchors.verticalCenter: parent.verticalCenter }
-                Text { width: wBrg; text: ("00"+Math.round(model.brg)).slice(-3)+"°"; color: "#aaa"; font: apx.font_narrow(fs); anchors.verticalCenter: parent.verticalCenter }
+                Text { width: wAlt; text: altText(model.altGeomM); color: c; font: apx.font_narrow(ls); anchors.verticalCenter: parent.verticalCenter }
+                Text { width: wAlt; text: model.onGround ? "GND" : altText(model.altBaroM); color: c; font: apx.font_narrow(ls); anchors.verticalCenter: parent.verticalCenter }
+                Text { width: wDist; text: traffic.distText(model.distKm, nm); color: "#aaa"; font: apx.font_narrow(ls); anchors.verticalCenter: parent.verticalCenter }
+                Text { width: wBrg; text: ("00"+Math.round(model.brg)).slice(-3)+"°"; color: "#aaa"; font: apx.font_narrow(ls); anchors.verticalCenter: parent.verticalCenter }
                 // time to the proximity zone around the unit, s (the sort order)
-                Text { width: wTau; text: traffic.tauText(model.tauS); color: model.level>0 ? c : "#aaa"; font: apx.font_narrow(fs); anchors.verticalCenter: parent.verticalCenter }
+                Text { width: wTau; text: traffic.tauText(model.tauS); color: model.level>0 ? c : "#aaa"; font: apx.font_narrow(ls); anchors.verticalCenter: parent.verticalCenter }
             }
 
             // click: highlight the aircraft (on the map, the radar and here, click again to
