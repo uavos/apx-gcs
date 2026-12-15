@@ -192,8 +192,17 @@ ObjectModel {
             }else{
                 s+="property var v: "+n.bind+";"
             }
-            if(model.tiles)
+            var rateFact=null
+            if(model.tiles){
                 s+="chartValue: "+(avg?"(avgValue===undefined?v:avgValue)":"v")+";"
+                if(n.rate){
+                    s+="rateCustom: true;"
+                    s+="rateValue: (function(value){return ("+n.rate+")})("+cv+");"
+                    // a single fact: its units are shown
+                    if(n.rate.match(/^[a-z]\w*(\.\w+)+$/) && !n.rate.includes(".value"))
+                        rateFact=apx.fleet.current.mandala.fact(n.rate, true)
+                }
+            }
             if(avg){
                 s+="avgEnabled: true;"
                 s+="avgWindow: "+avgt+";"
@@ -232,6 +241,8 @@ ObjectModel {
                 obj.width=Qt.binding(function(){return itemWidth})
                 obj.unitSize=Qt.binding(function(){return unitSize})
                 obj.nauticalRow=Qt.binding(function(){return nauticalRow})
+                if(rateFact)
+                    obj.rateUnits=rateFact.units
             }
             for(var p in n){
                 if(p==="visible")continue

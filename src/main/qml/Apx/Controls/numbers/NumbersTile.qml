@@ -40,11 +40,18 @@ NumbersItem {
     }
 
     // the rate of change is measured over this time [s], "ratet" of the number config
+    // (empty: the time window of the chart)
     property var ratet: 0
     readonly property real rateWindow: {
         var t=parseFloat(ratet)
-        return t>0?t:10
+        return t>0?t:trendWindow
     }
+
+    // "rate" of the number config: an expression shown by the arrow instead of the
+    // measured rate of change, i.e. vertical speed for altitude. Bound by NumbersModel.
+    property bool rateCustom: false
+    property var rateValue
+    property string rateUnits // known when the expression is a single fact
 
     // a third of the normal tile height: all sizes of the contents are based on it
     property real unitSize: height/3
@@ -139,16 +146,18 @@ NumbersItem {
             readonly property real margin: control.unitSize*0.21
             readonly property real smallSize: control.unitSize*0.6
 
-            // change of the value per second, one digit more than the value shows;
-            // no sign: the direction is the arrow
+            // the configured expression or the measured change of the value per second
+            readonly property real rate: control.rateCustom?Number(control.rateValue):spark.rate
+            // one digit more than the value shows; no sign: the direction is the arrow
             readonly property string rateText: {
-                var r=spark.rate
-                if(!isFinite(r)) return ""
-                var s=Math.abs(r).toFixed(control.valuePrecision+1)
+                if(!isFinite(rate)) return ""
+                var s=Math.abs(rate).toFixed(control.valuePrecision+1)
                 if(Number(s)===0) return ""
-                return s+"/s"
+                if(!control.rateCustom) return s+"/s"
+                var u=control.rateUnits
+                return (u!=="" && u.length<=5)?s+" "+u:s
             }
-            readonly property int rateSign: rateText===""?0:(spark.rate>0?1:-1)
+            readonly property int rateSign: rateText===""?0:(rate>0?1:-1)
             readonly property color rateColor: rateSign>0?control.risingColor:control.textColor
 
             function saveHistory() { return spark.history() }
@@ -175,7 +184,7 @@ NumbersItem {
                 anchors.rightMargin: content.margin
                 anchors.verticalCenter: titleText.verticalCenter
                 spacing: content.margin*0.4
-                visible: isFinite(spark.rate)
+                visible: isFinite(content.rate)
                 MaterialIcon {
                     anchors.verticalCenter: parent.verticalCenter
                     size: content.smallSize

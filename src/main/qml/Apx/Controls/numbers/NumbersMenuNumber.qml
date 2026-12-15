@@ -223,12 +223,22 @@ Fact {
         onValueChanged: updateDescr()
     }
     Fact {
+        id: mRate
+        property bool tileOnly: true
+        name: "rate"
+        title: qsTr("Rate")
+        descr: qsTr("Expression shown by the arrow")
+        flags: Fact.Text
+        visible: number.tiles
+        onValueChanged: updateDescr()
+    }
+    Fact {
         property bool tileOnly: true
         name: "ratet"
         title: qsTr("Rate window")
-        descr: qsTr("The tile shows the change per second measured over this time in seconds, 10 by default")
+        descr: qsTr("The change per second is measured over this time in seconds, trend window by default")
         flags: Fact.Text
-        visible: number.tiles
+        visible: number.tiles && mRate.text.trim()===""
         onValueChanged: updateDescr()
     }
     Fact {
