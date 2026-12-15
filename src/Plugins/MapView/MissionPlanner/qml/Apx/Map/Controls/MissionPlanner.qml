@@ -122,6 +122,8 @@ MapControl {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
+            // over the credit strip of the map, where the padding is less than it takes
+            anchors.bottomMargin: Math.max(0, creditsHeight + 1 - missionPlanner.bottomPadding)
             spacing: Style.spacing
 
             RowLayout {
