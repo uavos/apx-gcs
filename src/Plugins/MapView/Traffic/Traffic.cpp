@@ -350,7 +350,8 @@ Traffic::Traffic(Fact *parent)
                         "video-3d");
     f_view3d->setDefaultValue(false);
 
-    // the units of the views, before the alertness
+    // the units of the views, kept in the settings but not shown in the menu: they are
+    // switched by the km/NM buttons of the list and of the radar
     // named "nm": a child named as the nautical property would clash with it
     f_nautical = new Fact(this,
                           "nm",
@@ -359,6 +360,7 @@ Traffic::Traffic(Fact *parent)
                           Bool | PersistentValue,
                           "ruler");
     f_nautical->setDefaultValue(false);
+    f_nautical->setVisible(false);
     connect(f_nautical, &Fact::valueChanged, this, &Traffic::paramsChanged);
 
     connect(f_radius, &Fact::valueChanged, this, &Traffic::paramsChanged);

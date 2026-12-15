@@ -162,8 +162,12 @@ Rectangle {
         }
     }
 
-    // the range, edited in place in the current units (km or NM, the unit label is the
-    // button that switches them); kept in km
+    // the buttons of the radar, as the units button of the list (TrafficView.qml)
+    readonly property real btnSize: Style.buttonSize*0.95
+
+    // the range and its unit as one control: the field on the left, edited in place in the
+    // current units and kept in km, and the button on the right, at the same place as in
+    // the list, that switches the units of every view: nautical (NM, ft) or metric (km, m)
     readonly property bool nm: traffic.nautical
     function rangeText()
     {
@@ -171,57 +175,64 @@ Rectangle {
         return nm ? v.toFixed(1) : Math.round(v).toString()
     }
     Rectangle {
+        id: rangeBox
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: Style.spacing
-        width: radiusRow.implicitWidth + fs
-        height: fs*1.5
-        color: "#222"
+        anchors.margins: Style.spacing/2
+        width: radiusInput.width + unitsButton.width
+        height: btnSize
+        radius: 2
+        color: "#1a1a1a"
         border.color: radiusInput.activeFocus ? "#FFC800" : "#555"
         border.width: 1
-        radius: 2
-        Row {
-            id: radiusRow
-            anchors.centerIn: parent
-            spacing: fs*0.3
-            TextInput {
-                id: radiusInput
-                width: fs*2.8
-                text: radar.rangeText()
-                color: "#fff"
-                font: apx.font_narrow(fs, true)
-                horizontalAlignment: TextInput.AlignRight
-                selectByMouse: true
-                validator: DoubleValidator { bottom: 0; top: 1000; decimals: 1; notation: DoubleValidator.StandardNotation }
-                // applied on Enter or when the focus leaves, reverted otherwise
-                onEditingFinished: {
-                    var v = Math.round(traffic.distToKm(parseFloat(text.replace(",", ".")), nm))
-                    if(acceptableInput && v >= radar.rangeMin && v <= radar.rangeMax) radar.rangeKm = v
-                    text = Qt.binding(function(){ return radar.rangeText() })
-                    focus = false
-                }
-                Keys.onEscapePressed: {
-                    text = Qt.binding(function(){ return radar.rangeText() })
-                    focus = false
-                }
+
+        TextInput {
+            id: radiusInput
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: unitsButton.textSize*2.8
+            text: radar.rangeText()
+            color: "#fff"
+            font: apx.font_narrow(unitsButton.textSize)
+            horizontalAlignment: TextInput.AlignHCenter
+            verticalAlignment: TextInput.AlignVCenter
+            selectByMouse: true
+            validator: DoubleValidator { bottom: 0; top: 1000; decimals: 1; notation: DoubleValidator.StandardNotation }
+            // applied on Enter or when the focus leaves, reverted otherwise
+            onEditingFinished: {
+                var v = Math.round(traffic.distToKm(parseFloat(text.replace(",", ".")), nm))
+                if(acceptableInput && v >= radar.rangeMin && v <= radar.rangeMax) radar.rangeKm = v
+                text = Qt.binding(function(){ return radar.rangeText() })
+                focus = false
             }
-            // the unit, a click switches the units of every view
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: traffic.distUnit(nm)
-                color: nm ? "#FFC800" : "#ccc"
-                font: apx.font_narrow(fs, true)
-                MouseArea {
-                    anchors.fill: parent
-                    anchors.margins: -Style.spacing/2
-                    onClicked: traffic.nautical = !nm
-                    ToolTipArea { text: nm ? qsTr("Nautical units, switch to metric") : qsTr("Metric units, switch to nautical") }
-                }
+            Keys.onEscapePressed: {
+                text = Qt.binding(function(){ return radar.rangeText() })
+                focus = false
             }
+        }
+        // the face of the button, inside the common frame
+        Rectangle {
+            anchors.fill: unitsButton
+            anchors.topMargin: 1
+            anchors.rightMargin: 1
+            anchors.bottomMargin: 1
+            color: "#3a3a3a"
+        }
+        TextButton {
+            id: unitsButton
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            flat: true
+            size: btnSize
+            minimumWidth: btnSize*1.2
+            text: traffic.distUnit(nm)
+            toolTip: nm ? qsTr("Nautical units, switch to metric") : qsTr("Metric units, switch to nautical")
+            textColor: nm ? "#FFC800" : "#ccc"
+            onTriggered: traffic.nautical = !nm
         }
     }
     // the view buttons (the bottom row, as the pages of the Signals widget)
-    readonly property real btnSize: Style.buttonSize*0.7
     Row {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
