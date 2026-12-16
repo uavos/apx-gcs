@@ -213,7 +213,9 @@ void AppPlugin::loadQml()
 
 void AppPlugin::load()
 {
-    if (control)
+    // a loaded plugin is not unloaded when disabled (see unload):
+    // enabling it again must not create another instance
+    if (_loaded || control)
         return;
     // UI events are processed while the plugin is loaded:
     // the entry must not be removed until the loading has finished
@@ -251,6 +253,12 @@ void AppPlugin::enabledChanged()
         load();
     } else {
         //unload();
+
+        // the plugin is not unloaded at runtime: it keeps working until restart
+        if (_loaded) {
+            apxMsgW() << tr("Restart the application to unload the plugin").append(':')
+                      << f_enabled->title();
+        }
 
         // remove from blacklist
         QSettings sx_blacklist;
