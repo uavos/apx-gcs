@@ -137,13 +137,15 @@ RowLayout {
 
                 //plugin.parent=control
                 plugins.push(plugin)
-                // the scalar properties only (title, icon, ...): an object property (the
-                // parent, the item, the children) would be converted into model roles
-                // with a warning for every null member of the whole item tree
+                // model roles: plain values only (title, descr, icon, name),
+                // objects would be copied recursively by the ListModel
                 var p = {}
                 for(var i in plugin) {
                     var v=plugin[i]
-                    if(v && typeof v !== 'object' && typeof v !== 'function') p[i]=v
+                    if(!v) continue
+                    var t=typeof(v)
+                    if(t!=='string' && t!=='number' && t!=='boolean') continue
+                    p[i]=v
                 }
                 p.idx = plugins.length-1
                 pluginsModel.insert(index, p)
