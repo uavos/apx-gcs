@@ -40,8 +40,9 @@ RowLayout {
     property alias defaults: numbersModel.defaults
     property alias model: numbersModel
 
-    // tiles are shown, kept between sessions
-    property bool expanded: true
+    // tiles are shown, kept between sessions. Hidden until the operator opens them:
+    // they are for test flights and telemetry analysis, not for everyday operation.
+    property bool expanded: false
 
     Settings {
         category: "Layout"
