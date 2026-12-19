@@ -54,6 +54,10 @@ public:
 
     Q_INVOKABLE QStringList allKeys(const QString &path);
 
+signals:
+    // a json config was saved or removed by saveFile/removeFile
+    void fileChanged(QString name);
+
 private:
     static AppPrefs *_instance;
 
