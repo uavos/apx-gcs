@@ -19,23 +19,6 @@ GroundControl {
     // nodes button, controls group and choke in the commands panel
     hiddenItems: ["nodes", "controls", "choke"]
 
-    // Default sizes and order of the top panels. The user adjusts them with the
-    // "Adjust panels size" button of the task bar, the result is saved to
-    // `~/Documents/UAVOS/Preferences/layout.json` and overrides these values.
-
-    // height of the top panels, fraction of the window width
-    //instrumentsScale: 0.2
-
-    // panels widths, fractions of the window width; a panel not listed keeps
-    // its natural width, the terminal takes the rest of the row
-    //panelSizes: ({ "status": 0.05, "pfd": 0.4, "numbers": 0.1, "commands": 0.2 })
-
-    // panels order, left to right; "instruments" is the terminal block
-    //panelOrder: ["status", "pfd", "numbers", "commands", "instruments"]
-
-    // keep the sizes and the order above and hide the resize button
-    //layoutLocked: true
-
     // plugins switched off at startup
     readonly property var disabledPlugins: [
         "signals",          // realtime chart

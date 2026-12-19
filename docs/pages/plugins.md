@@ -129,3 +129,24 @@ The system provides runtime management capabilities:
 - Plugin version checking
 - Dependency resolution
 - Error reporting and recovery
+
+## Main Layout from a Plugin
+
+A plugin can replace the main layout of the application with its own QML file. While it is
+loaded, the plugin sets the URL of the layout file kept in its resources:
+
+```qml
+AppPlugin {
+    Component.onCompleted: ui.mainLayout = "qrc:/<Name>/<Layout>.qml"
+}
+```
+
+Plugins are loaded before the main window is built, so the application loads this file instead
+of the built-in `GroundControl.qml`. The layout is chosen once at startup: a plugin enabled or
+disabled in preferences takes effect after a restart. The `-c` command line option and the
+override file `<Documents>/UAVOS/Plugins/main/GroundControl.qml` go first.
+
+The layout file must provide what plugins and stock controls expect from the main layout
+(`ui.main` and `groundControl`): `add(item, layout, index)`, `itemVisible(name)`, `hiddenItems`,
+`controlPages`, `addControlPage(page)`, `maximized`, `toggleState()` and `checklistAuto`; the
+root item must have `id: groundControl`. See the built-in `GroundControl.qml` for the reference.
