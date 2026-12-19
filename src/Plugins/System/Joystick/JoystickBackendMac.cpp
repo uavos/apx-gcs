@@ -469,10 +469,11 @@ private:
         Device *dev = devices.take(device);
         if (!dev)
             return;
-        // Controls of a lost device can't return by themselves:
-        // a deflected axis would keep its command forever.
+        // Buttons and hats of a lost device can't be released by themselves.
+        // Axes are left as they are: resetting them would drop the commands
+        // (throttle) when the device is reconnected by a fault of the USB link.
         Events events;
-        forceRecentering(dev, events);
+        releaseControls(dev, events);
         const int id = dev->id;
         freeDevice(dev);
         // Signals are emitted after the device is destroyed:
@@ -481,19 +482,15 @@ private:
         emit deviceRemoved(id, QString());
     }
 
-    // SDL_PrivateJoystickForceRecentering (SDL_joystick.c):
-    // tell that everything is centered/unpressed
-    void forceRecentering(Device *dev, Events &events)
+    // SDL_PrivateJoystickForceRecentering (SDL_joystick.c), without the axes:
+    // tell that buttons are unpressed and hats are centered
+    void releaseControls(Device *dev, Events &events)
     {
         for (auto it = dev->elements.begin(); it != dev->elements.end(); ++it) {
             Element &el = *it;
             switch (el.kind) {
-            case Element::Axis: {
-                QVarLengthArray<int, 2> out;
-                el.filter.recenter(out);
-                for (int v : out)
-                    events.append(Event{el.kind, el.index, v});
-            } break;
+            case Element::Axis:
+                break;
             case Element::Button:
                 if (el.state == 0)
                     break;
@@ -508,7 +505,7 @@ private:
                 break;
             }
         }
-        // elements are stored unordered: report axes, then buttons, then hats,
+        // elements are stored unordered: report buttons, then hats,
         // each kind by the number of the control, as SDL does
         std::stable_sort(events.begin(), events.end(), [](const Event &a, const Event &b) {
             return a.kind != b.kind ? a.kind < b.kind : a.index < b.index;

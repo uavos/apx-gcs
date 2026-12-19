@@ -530,11 +530,12 @@ private:
             dev->notifier->deleteLater();
         }
         ::close(dev->fd);
-        // Controls of a lost device can't return by themselves:
-        // a deflected axis would keep its command forever.
+        // Buttons and hats of a lost device can't be released by themselves.
+        // Axes are left as they are: resetting them would drop the commands
+        // (throttle) when the device is reconnected by a fault of the USB link.
         Events events;
         if (notify)
-            forceRecentering(dev, events);
+            releaseControls(dev, events);
         const int id = dev->id;
         delete dev;
         if (notify) {
@@ -543,16 +544,10 @@ private:
         }
     }
 
-    // SDL_PrivateJoystickForceRecentering (SDL_joystick.c):
-    // tell that everything is centered/unpressed
-    void forceRecentering(Device *dev, Events &events)
+    // SDL_PrivateJoystickForceRecentering (SDL_joystick.c), without the axes:
+    // tell that buttons are unpressed and hats are centered
+    void releaseControls(Device *dev, Events &events)
     {
-        for (int i = 0; i < dev->axes.size(); ++i) {
-            QVarLengthArray<int, 2> out;
-            dev->axes[i].filter.recenter(out);
-            for (int v : out)
-                events.append(Event{Event::AxisEvent, i, v});
-        }
         for (int i = 0; i < dev->buttonStates.size(); ++i)
             setButton(dev, i, 0, events);
         for (Hat &hat : dev->hats) {
