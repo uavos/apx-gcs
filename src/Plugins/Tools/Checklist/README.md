@@ -12,6 +12,21 @@ insensitive (`Borey-123` opens `borey.md`; when several names match the first on
 is used). While a procedure exists and the check can be started, a Checklist button is
 shown in the task bar; it opens the window with the procedure. No file, no button.
 
+A plugin may carry procedures in its resources. While it is loaded, it adds their folder to
+the `ui.checklists` list:
+
+```qml
+AppPlugin {
+    Component.onCompleted: ui.checklists = (ui.checklists || []).concat("qrc:/<Name>/checklists")
+}
+```
+
+The folders of plugins are looked up first, in the order of the list, the user's folder
+after them. So the procedure of a plugin goes before the user's file for the same callsign,
+and the units the plugin has no procedure for keep the files of the user's folder. The
+tooltip of the Checklist button names the file in use (`:/<Name>/checklists/...` for a
+procedure of a plugin). The records are always written to `<Documents>/UAVOS/Checklists/`.
+
 The check is started on the ground only: the button and **Start** are available while the
 unit is in TAXI, not in the air (`cmd.ins.inair`, `est.sys.mode`) and the uplink is enabled;
 otherwise the window names the reason. A running check is never interrupted by the engine:

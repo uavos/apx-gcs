@@ -98,7 +98,9 @@ Window {
         if(/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(u)) return u // file:, qrc:, http: ...
         if(u.startsWith("/")) return "file://" + u
         var f = String(checklist.file)
-        return "file://" + f.substring(0, f.lastIndexOf("/") + 1) + u
+        var d = f.substring(0, f.lastIndexOf("/") + 1)
+        // a procedure of a plugin is in the resources (":/<Name>/checklists/")
+        return (d.startsWith(":/") ? "qrc" : "file://") + d + u
     }
 
     // only the steps already reached can be opened while running
