@@ -46,11 +46,17 @@ private:
     QSocketNotifier *socketNotifier;
 
     QFile dumpFile;
+    bool dumpRaw{};
 
     QList<QMetaObject::Connection> clist;
 
+    static constexpr qsizetype rxTextMax{0x10000};
+    QString rxText;
+    QTimer rxTimer;
+
 private slots:
     void unitSelected(Unit *unit);
+    void showRxText();
 
     void btnReset();
     void btnSend();

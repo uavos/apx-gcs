@@ -37,6 +37,7 @@ SerialForm::SerialForm(QWidget *parent)
 
     QFont f("unexistent");
     f.setStyleHint(QFont::Monospace);
+    f.setStyleStrategy(QFont::PreferNoShaping);
     ui->textEdit->setFont(f);
 
     ui->btnForward->setVisible(false);
@@ -46,6 +47,16 @@ SerialForm::SerialForm(QWidget *parent)
     connect(ui->btnSend, SIGNAL(pressed()), this, SLOT(btnSend()));
     connect(ui->btnForward, SIGNAL(pressed()), this, SLOT(btnForward()));
     connect(ui->eTxText, SIGNAL(returnPressed()), this, SLOT(btnSend()));
+
+    rxTimer.setSingleShot(true);
+    rxTimer.setInterval(100);
+    connect(&rxTimer, &QTimer::timeout, this, &SerialForm::showRxText);
+
+    // save all the data to the file when the record is switched off
+    connect(ui->cbRec, &QCheckBox::toggled, this, [this](bool checked) {
+        if (!checked && dumpFile.isOpen())
+            dumpFile.close();
+    });
 
     ui->ePortID->setValue(QSettings().value(objectName() + "_port").toInt());
 
@@ -83,6 +94,7 @@ void SerialForm::btnReset()
 {
     if (dumpFile.isOpen())
         dumpFile.close();
+    rxText.clear();
     ui->textEdit->clear();
 }
 void SerialForm::btnSend()
@@ -129,6 +141,10 @@ void SerialForm::serialData(uint portNo, QByteArray ba)
         return;
 
     //dump log
+    const bool raw = ui->cbRaw->isChecked();
+    if (dumpFile.isOpen() && dumpRaw != raw)
+        dumpFile.close(); // continue in a new file of the selected format
+
     if (ui->cbRec->isChecked()) {
         int fcnt = 0;
         while (!dumpFile.isOpen()) {
@@ -139,7 +155,8 @@ void SerialForm::serialData(uint portNo, QByteArray ba)
             }
             if (fcnt > 0)
                 fname.append(QString("-%1").arg(fcnt));
-            fname.append(".log");
+            fname.append(raw ? ".bin" : ".log");
+            dumpRaw = raw;
             QDir dir(AppDirs::logs().absoluteFilePath("serial"));
             dir.mkpath(".");
             dumpFile.setFileName(dir.absoluteFilePath(fname));
@@ -165,7 +182,7 @@ void SerialForm::serialData(uint portNo, QByteArray ba)
     }*/
 
     QString sTimestamp;
-    if (dumpFile.isOpen()) {
+    if (dumpFile.isOpen() && !raw) {
         sTimestamp.append(QString("%1").arg(QDateTime::currentDateTime().toMSecsSinceEpoch()));
     }
 
@@ -174,10 +191,15 @@ void SerialForm::serialData(uint portNo, QByteArray ba)
     if (ba.size() <= 0)
         return;
     //qDebug("%u",ba.size());
+
+    // raw dump: received bytes as is, for any RX format
+    if (dumpFile.isOpen() && raw)
+        dumpFile.write(ba);
+
     QString s;
     switch (ui->cbRxFormat->currentIndex()) {
     case 0: //ASCII
-        if (dumpFile.isOpen()) {
+        if (dumpFile.isOpen() && !raw) {
             if (!sTimestamp.isEmpty()) {
                 dumpFile.write(sTimestamp.toUtf8().append(':'));
             }
@@ -196,7 +218,7 @@ void SerialForm::serialData(uint portNo, QByteArray ba)
         }
         s = s.trimmed().append('\n');
 
-        if (dumpFile.isOpen()) {
+        if (dumpFile.isOpen() && !raw) {
             if (!sTimestamp.isEmpty()) {
                 dumpFile.write(sTimestamp.toUtf8().append(':'));
             }
@@ -206,9 +228,26 @@ void SerialForm::serialData(uint portNo, QByteArray ba)
     }
     if (s.isEmpty())
         return;
+
+    rxText.append(s);
+    if (rxText.size() > rxTextMax)
+        rxText.remove(0, rxText.size() - rxTextMax);
+
+    if (!rxTimer.isActive())
+        showRxText();
+}
+
+void SerialForm::showRxText()
+{
+    if (rxText.isEmpty())
+        return;
+
     ui->textEdit->moveCursor(QTextCursor::End);
-    ui->textEdit->insertPlainText(s);
+    ui->textEdit->insertPlainText(rxText);
     ui->textEdit->moveCursor(QTextCursor::End);
+    rxText.clear();
+
+    rxTimer.start();
 }
 
 void SerialForm::btnForward()

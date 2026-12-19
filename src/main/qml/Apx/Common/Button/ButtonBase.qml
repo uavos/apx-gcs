@@ -45,6 +45,7 @@ Button {
     signal activated()
 
     focus: false
+    focusPolicy: Qt.StrongFocus
     font.capitalization: Font.MixedCase
 
     // geometry

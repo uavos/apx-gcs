@@ -68,7 +68,7 @@ bool TelemetryFileImport::import_telemetry(QString srcFileName)
         }
 
         // try import native format
-        if (fi.suffix() == telemetry::APXTLM_FTYPE) {
+        if (fi.suffix().compare(QLatin1String(telemetry::APXTLM_FTYPE), Qt::CaseInsensitive) == 0) {
             QFile rfile(fi.absoluteFilePath());
             if (!rfile.open(QIODevice::ReadOnly)) {
                 apxMsgW() << tr("Failed to open").append(':') << fi.absoluteFilePath();

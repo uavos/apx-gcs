@@ -26,6 +26,11 @@
 #include "FactTreeModel.h"
 #include <QtWidgets>
 
+// Set on an editor when the operator confirmed its value: picked an item of
+// the list or pressed Enter. Closing the editor by clicking elsewhere does
+// not set it.
+static const char *const kConfirmedProperty = "factValueConfirmed";
+
 FactDelegate::FactDelegate(QObject *parent)
     : QItemDelegate(parent)
 {
@@ -130,6 +135,12 @@ QWidget *FactDelegate::createEditor(QWidget *parent,
 
     e->setContentsMargins(-1, -1, -1, -1);
 
+    if (auto cb = qobject_cast<QComboBox *>(e)) {
+        connect(cb, &QComboBox::activated, cb, [cb]() {
+            cb->setProperty(kConfirmedProperty, true);
+        });
+    }
+
     //number edits
     if (qobject_cast<QSpinBox *>(e)) {
         QSpinBox *sb = static_cast<QSpinBox *>(e);
@@ -192,7 +203,33 @@ void FactDelegate::setModelData(QWidget *editor,
     Fact *f = index.data(Fact::ModelDataRole).value<Fact *>();
     if (!f->dataType())
         return;
+
+    // The model skips a value equal to the current one, so that closing an
+    // editor does not write anything. A value the operator confirmed is
+    // written anyway: the unit may have lost it, e.g. after a node reboot,
+    // and writing a mandala value sends it again.
+    const QByteArray property = editor->metaObject()->userProperty().name();
+    if (editor->property(kConfirmedProperty).toBool() && !property.isEmpty()) {
+        editor->setProperty(kConfirmedProperty, QVariant());
+        const QVariant value = editor->property(property);
+        if (index.data(Qt::EditRole).toString() == value.toString()) {
+            // the editor holds the text as displayed, rounded to the precision
+            // of the fact: the stored value is written, not that text
+            f->setValue(f->value());
+            return;
+        }
+    }
     QItemDelegate::setModelData(editor, model, index);
+}
+
+bool FactDelegate::eventFilter(QObject *object, QEvent *event)
+{
+    if (event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        if (key == Qt::Key_Enter || key == Qt::Key_Return)
+            object->setProperty(kConfirmedProperty, true);
+    }
+    return QItemDelegate::eventFilter(object, event);
 }
 
 void FactDelegate::paint(QPainter *painter,
