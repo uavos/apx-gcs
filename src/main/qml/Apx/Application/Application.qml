@@ -36,6 +36,11 @@ Control {
         target: application
         function onLoadingFinished()
         {
+            // A plugin may bring its own main layout: it sets `ui.mainLayout` to the URL of
+            // the layout file (qrc:/<Name>/<File>.qml) while it is loaded. The command line
+            // option and the override file in the user's Plugins/main folder go first.
+            if(typeof(qmlMainFile)=='undefined' && ui.mainLayout)
+                loaderMain.source=ui.mainLayout
             loaderMain.active=Qt.binding(function(){return !apx.value})
         }
         function onAbout()

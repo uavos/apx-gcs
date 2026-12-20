@@ -21,6 +21,7 @@
  */
 import QtQuick
 import QtCore
+import QtQml.Models
 import Qt.labs.folderlistmodel
 
 import Apx.Application
@@ -31,6 +32,11 @@ import Apx.Application
     Procedures live in <Documents>/UAVOS/Checklists/*.md. The first file (by name) whose name is
     the beginning of the current unit callsign (case insensitive: Borey-123 -> borey.md) is the
     procedure of that unit; no file, no checklist.
+
+    A plugin may carry procedures in its resources: it adds their folder to `ui.checklists`
+    while it is loaded. These folders are looked up first, the user's folder after them, so
+    the procedure of a plugin goes before the user's one for the same callsign, and the units
+    the plugin has no procedure for keep the user's files.
 
     Loaded in stages: this file only looks the file up (stage 1); while one exists
     ChecklistLauncher, the task bar button, is loaded (stage 2); the button loads Checklist,
@@ -65,7 +71,11 @@ AppPlugin {
     // main layout flag (lite profile): open the checklist when the check becomes possible
     uiComponent: "main"
     property bool autoOpen: false
-    onConfigure: autoOpen = ui.main.checklistAuto === true
+    onConfigure: {
+        autoOpen = ui.main.checklistAuto === true
+        // every plugin is loaded by now
+        pluginDirs = ui.checklists ? ui.checklists : []
+    }
 
     // ---------------------------------------------------------------- procedure file
     readonly property string dir: StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/UAVOS/Checklists"
@@ -83,15 +93,47 @@ AppPlugin {
         onCountChanged: plugin.match()
         onStatusChanged: if(status === FolderListModel.Ready) plugin.match()
     }
+    // Folders of the procedures brought by plugins, e.g. "qrc:/<Name>/checklists":
+    //     ui.checklists = (ui.checklists || []).concat("qrc:/<Name>/checklists")
+    property var pluginDirs: []
+    Instantiator {
+        id: pluginFolders
+        model: plugin.pluginDirs
+        delegate: FolderListModel {
+            folder: modelData
+            nameFilters: ["*.md"]
+            caseSensitive: false
+            sortField: FolderListModel.Name
+            sortCaseSensitive: false
+            showDirs: false
+            onCountChanged: plugin.match()
+            onStatusChanged: if(status === FolderListModel.Ready) plugin.match()
+        }
+        onObjectAdded: plugin.match()
+        onObjectRemoved: plugin.match()
+    }
+
     onCallsignChanged: match()
-    // the first file (by name) that starts the callsign
+    // the first file (by name) of the folder that starts the callsign
+    function matchIn(files, cs)
+    {
+        for (var i = 0; i < files.count; ++i) {
+            var n = String(files.get(i, "fileBaseName")).toLowerCase()
+            if(n && cs.indexOf(n) === 0) return String(files.get(i, "filePath"))
+        }
+        return ""
+    }
+    // the folders of plugins go first, in the order they are listed, then the user's folder
     function match()
     {
         var cs = callsign.toLowerCase()
         var found = ""
-        for (var i = 0; i < folder.count && !found; ++i) {
-            var n = String(folder.get(i, "fileBaseName")).toLowerCase()
-            if(n && cs && cs.indexOf(n) === 0) found = String(folder.get(i, "filePath"))
+        if(cs){
+            for (var i = 0; i < pluginFolders.count && !found; ++i) {
+                var files = pluginFolders.objectAt(i)
+                if(files) found = matchIn(files, cs)
+            }
+            if(!found) found = matchIn(folder, cs)
         }
         file = found
     }
