@@ -139,7 +139,12 @@ void Sites::dbRemoveSite(QVariantMap item)
         req,
         &db::storage::SitesRemove::siteRemoved,
         this,
-        []() { apxMsg() << tr("Site removed"); },
+        [this, key]() {
+            // not left to the list asked anew: a query that finds nothing gives no results,
+            // and the last site would stay on the map
+            f_nearest->removeRecord(key);
+            apxMsg() << tr("Site removed");
+        },
         Qt::QueuedConnection);
     req->exec();
 }
