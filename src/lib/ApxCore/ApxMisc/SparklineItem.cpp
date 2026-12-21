@@ -112,6 +112,16 @@ void SparklineItem::componentComplete()
     m_rateTimer.start();
 }
 
+// The history timer does not run faster than this [ms], so a window shorter than
+// resolution * minInterval keeps fewer points: the points are always `step` apart.
+static constexpr int minInterval = 20;
+
+int SparklineItem::capacity() const
+{
+    const auto fastest = static_cast<qint64>(std::floor(m_window * 1000.0 / minInterval + 1e-6));
+    return static_cast<int>(std::clamp<qint64>(fastest, 2, m_resolution));
+}
+
 void SparklineItem::updateTimer()
 {
     if (!isComponentComplete())
@@ -120,7 +130,7 @@ void SparklineItem::updateTimer()
         m_timer.stop();
         return;
     }
-    const int interval = std::max(20, static_cast<int>(std::lround(m_window * 1000.0 / m_resolution)));
+    const int interval = std::max(minInterval, static_cast<int>(std::lround(step() * 1000.0)));
     if (m_timer.isActive() && m_timer.interval() == interval)
         return;
     m_timer.start(interval);
@@ -160,7 +170,7 @@ void SparklineItem::sample()
 
     const auto size = m_samples.size();
     m_samples.append(v);
-    while (m_samples.size() > m_resolution)
+    while (m_samples.size() > capacity())
         m_samples.removeFirst();
     if (size != m_samples.size())
         emit countChanged();
@@ -234,26 +244,21 @@ QVariantMap SparklineItem::history() const
         changes.append(now - c.time);
         changes.append(c.value);
     }
-    return {{"window", m_window},
-            {"resolution", m_resolution},
+    return {{"step", step()},
             {"samples", samples},
             {"rate", changes}};
 }
 
 void SparklineItem::setHistory(const QVariantMap &v)
 {
-    const double window = v.value("window").toDouble();
-    const int resolution = v.value("resolution").toInt();
+    const double oldStep = v.value("step").toDouble();
     QList<double> samples;
     for (const auto &s : v.value("samples").toList()) {
         const double d = s.toDouble();
         if (std::isfinite(d))
             samples.append(d);
     }
-    if (!(window > 0) || resolution < 2)
-        samples.clear();
-    else
-        samples = resampled(samples, window / resolution);
+    samples = resampled(samples, oldStep); // nothing without a valid step
 
     m_changes.clear();
     const QVariantList changes = v.value("rate").toList();
@@ -281,21 +286,22 @@ void SparklineItem::setHistory(const QVariantMap &v)
 
 // The newest sample stays the newest, older ones are linearly interpolated at the
 // new time step. History that does not fit into the window is dropped.
-QList<double> SparklineItem::resampled(const QList<double> &samples, double step) const
+QList<double> SparklineItem::resampled(const QList<double> &samples, double oldStep) const
 {
-    const double newStep = m_window / m_resolution;
-    if (samples.isEmpty() || !(step > 0) || !(newStep > 0))
+    const double newStep = step();
+    const int size = capacity();
+    if (samples.isEmpty() || !(oldStep > 0) || !(newStep > 0))
         return {};
-    if (qFuzzyCompare(step, newStep))
-        return samples.size() > m_resolution ? samples.last(m_resolution) : samples;
+    if (qFuzzyCompare(oldStep, newStep))
+        return samples.size() > size ? samples.last(size) : samples;
 
     const qsizetype last = samples.size() - 1;
-    const double age = last * step; // of the oldest sample relative to the newest
-    const qsizetype count = std::min<qsizetype>(m_resolution,
+    const double age = last * oldStep; // of the oldest sample relative to the newest
+    const qsizetype count = std::min<qsizetype>(size,
                                                 static_cast<qsizetype>(std::floor(age / newStep)) + 1);
     QList<double> out(count);
     for (qsizetype j = 0; j < count; ++j) {
-        const double pos = j * newStep / step; // samples back from the newest
+        const double pos = j * newStep / oldStep; // samples back from the newest
         const qsizetype i0 = std::min<qsizetype>(last, static_cast<qsizetype>(std::floor(pos)));
         const qsizetype i1 = std::min<qsizetype>(last, i0 + 1);
         const double k = pos - i0;
@@ -313,19 +319,20 @@ double SparklineItem::delta() const
 
 double SparklineItem::span() const
 {
-    if (m_resolution <= 0)
-        return 0;
-    return m_window * m_samples.size() / m_resolution;
+    return step() * m_samples.size();
 }
 
 void SparklineItem::setWindow(double v)
 {
-    if (!(v > 0) || qFuzzyCompare(m_window, v))
+    if (!(v > 0))
         return;
-    const double step = m_window / m_resolution;
+    v = std::max(v, 2 * minInterval / 1000.0); // two history points at least
+    if (qFuzzyCompare(m_window, v))
+        return;
+    const double oldStep = step();
     m_window = v;
     emit windowChanged();
-    m_samples = resampled(m_samples, step);
+    m_samples = resampled(m_samples, oldStep);
     emit countChanged();
     emit deltaChanged();
     updateTimer();
@@ -337,10 +344,10 @@ void SparklineItem::setResolution(int v)
     v = std::clamp(v, 2, 4000);
     if (m_resolution == v)
         return;
-    const double step = m_window / m_resolution;
+    const double oldStep = step();
     m_resolution = v;
     emit resolutionChanged();
-    m_samples = resampled(m_samples, step);
+    m_samples = resampled(m_samples, oldStep);
     emit countChanged();
     emit deltaChanged();
     updateTimer();
@@ -444,13 +451,14 @@ QSGNode *SparklineItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
     const double half = m_lineWidth / 2.0;
     const double pad = std::min(half + 1.0, h / 2.0); // the line is never cut by the item edges
     const double sy = (h - 2.0 * pad) / range;
-    const double step = w / m_resolution;
+    const int size = capacity();
+    const double step = w / size;
 
     // the current value is at the right edge, the history goes to the left;
     // the line always starts at the left edge: a short history is extended by its oldest value
     QList<QPointF> pts;
     pts.reserve(history + 2);
-    if (history < m_resolution) {
+    if (history < size) {
         const double oldest = history > 0 ? m_samples.first() : m_value;
         pts.append(QPointF(0, pad + (hi - oldest) * sy));
     }

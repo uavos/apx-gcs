@@ -47,7 +47,8 @@ class SparklineItem : public QQuickItem
     Q_PROPERTY(double value READ value WRITE setValue NOTIFY valueChanged)
     // history length [s]
     Q_PROPERTY(double window READ window WRITE setWindow NOTIFY windowChanged)
-    // number of history points kept for the window
+    // number of history points kept for the window. A short window keeps fewer:
+    // the history is not sampled more often than every 20 ms.
     Q_PROPERTY(int resolution READ resolution WRITE setResolution NOTIFY resolutionChanged)
     // collect the history (the current value is still tracked when false)
     Q_PROPERTY(bool running READ running WRITE setRunning NOTIFY runningChanged)
@@ -102,7 +103,7 @@ public:
     // forget the history (not the current value), i.e. when another unit is selected
     Q_INVOKABLE void clear();
 
-    // collected history to move it into another item: {window, resolution, samples, rate}
+    // collected history to move it into another item: {step, samples, rate}
     Q_INVOKABLE QVariantMap history() const;
     // take the history of another item, resampled to the window and resolution of this one
     Q_INVOKABLE void setHistory(const QVariantMap &v);
@@ -132,9 +133,13 @@ private slots:
 
 private:
     void updateTimer();
+    // history points kept for the window: the resolution limited by the sampling rate
+    int capacity() const;
+    // time between the history points [s]
+    double step() const { return m_window / capacity(); }
     void markDirty();
-    // history sampled every `step` seconds converted to the current window and resolution
-    QList<double> resampled(const QList<double> &samples, double step) const;
+    // history sampled every `oldStep` seconds converted to the current window and resolution
+    QList<double> resampled(const QList<double> &samples, double oldStep) const;
 
     QList<double> m_samples; // history, oldest first, one value per bucket
     double m_value{qQNaN()}; // current value, NaN until the first valid one
