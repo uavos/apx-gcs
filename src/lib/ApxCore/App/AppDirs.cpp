@@ -23,6 +23,33 @@
 
 #include <app_def.h>
 
+#ifdef __ANDROID__
+#include <QJniObject>
+#include <QtCore/qcoreapplication_platform.h>
+#endif
+
+namespace {
+
+#ifdef __ANDROID__
+QDir androidNativeLibraries()
+{
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return {};
+
+    const QJniObject applicationInfo = context.callObjectMethod(
+        "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
+    if (!applicationInfo.isValid())
+        return {};
+
+    const QJniObject nativeLibraryDir = applicationInfo.getObjectField(
+        "nativeLibraryDir", "Ljava/lang/String;");
+    return QDir(nativeLibraryDir.toString());
+}
+#endif
+
+} // namespace
+
 QDir AppDirs::res()
 {
 #ifdef __ANDROID__
@@ -61,6 +88,9 @@ QDir AppDirs::user()
 
 QDir AppDirs::libs()
 {
+#ifdef __ANDROID__
+    return androidNativeLibraries();
+#else
     QDir dir = QDir(QCoreApplication::applicationDirPath() + "/" + RELATIVE_LIBS_PATH);
     if (dir.exists())
         return dir;
@@ -68,10 +98,14 @@ QDir AppDirs::libs()
     if (dir.exists())
         return dir;
     return QDir();
+#endif
 }
 
 QDir AppDirs::plugins()
 {
+#ifdef __ANDROID__
+    return androidNativeLibraries();
+#else
     QDir dir = QDir(QCoreApplication::applicationDirPath() + "/" + RELATIVE_PLUGINS_PATH);
     if (dir.exists())
         return dir;
@@ -79,6 +113,7 @@ QDir AppDirs::plugins()
     if (dir.exists())
         return dir;
     return QDir();
+#endif
 }
 
 QDir AppDirs::userPlugins()

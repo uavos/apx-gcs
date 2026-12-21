@@ -112,6 +112,12 @@ void AppPlugins::load(const QStringList &names)
     pluginsDir.refresh();
     //apxDebug()<<pluginsDir;
     for (const auto fileName : pluginsDir.entryList(filters, QDir::Files | QDir::Dirs)) {
+#ifdef Q_OS_ANDROID
+        static const QStringList builtInPlugins = QStringLiteral(APX_ANDROID_PLUGIN_NAMES)
+                                                      .split(',', Qt::SkipEmptyParts);
+        if (!builtInPlugins.contains(pluginName(fileName)))
+            continue;
+#endif
         //apxDebug()<<fileName;
         allFiles.append(pluginsDir.absoluteFilePath(fileName));
     }
