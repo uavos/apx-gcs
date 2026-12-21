@@ -39,10 +39,12 @@ import Apx.Elevation 1.0
 Rectangle {
     id: elevationView
 
-    // half of the main window width, height like the Signals panel
-    // (chart 110*ui.scale + set row + buttons row)
+    // half of the main window width; the height is at least that of the Signals panel
+    // (chart 110*ui.scale + set row + buttons row) and follows the width, so that the
+    // chart keeps its proportions in a wide window, up to a quarter of the window height
     implicitWidth: Window.width > 0 ? Window.width * 0.5 : Style.buttonSize*16
-    implicitHeight: 134 * ui.scale + Style.fontSize + Style.spacing * 3
+    implicitHeight: Math.max(134 * ui.scale + Style.fontSize + Style.spacing * 3,
+                             Math.min(implicitWidth * 0.225, Window.height * 0.25))
     border.width: 0
     color: "#000"
 

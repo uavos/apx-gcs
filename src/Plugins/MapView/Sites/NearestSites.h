@@ -55,6 +55,7 @@ private slots:
 public slots:
     void updateRecords() { dbRequestRecordsList(); }
     void updateRecord(quint64 key) { dbRequestRecordInfo(key); }
+    void removeRecord(quint64 key) { _dbmodel->removeRecord(key); }
 
     //---------------------------------------
     // PROPERTIES
