@@ -76,6 +76,9 @@ public slots:
 
     void setRecordModelInfo(quint64 id, QJsonObject modelInfo);
 
+    // the record is deleted from the database: its row and what is cached of it are dropped
+    void removeRecord(quint64 id);
+
     void resetFilter() { setFilter({}); }
 
     void triggerItem(quint64 id);
