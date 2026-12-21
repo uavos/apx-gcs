@@ -70,28 +70,20 @@ void JoystickAxisFilter::update(int v, QVarLengthArray<int, 2> &out)
         has_second_value = true;
     }
 
-    if (!sent_initial_value) {
+    if (!has_activity) {
         // Make sure we don't send motion until there's real activity on this axis
         const int MAX_ALLOWED_JITTER = JoystickBackend::AxisMax / 80;
         if (qAbs(v - value) <= MAX_ALLOWED_JITTER)
             return;
-        sent_initial_value = true;
-        // SDL calls itself here to report the initial position
+        has_activity = true;
         has_second_value = true;
-        value = initial_value;
-        out.append(initial_value);
+        // SDL reports the initial position here first. It is not reported:
+        // some drivers tell zeros for a just connected device, which would
+        // replace the command kept while the device was reconnected.
     }
 
     value = v;
     out.append(v);
-}
-
-// SDL_PrivateJoystickForceRecentering (src/joystick/SDL_joystick.c), the axis part:
-// SDL keeps the rest position in 'zero', which always equals initial_value.
-void JoystickAxisFilter::recenter(QVarLengthArray<int, 2> &out)
-{
-    if (has_initial_value)
-        update(initial_value, out);
 }
 
 // ---------------------------------------------------------------------------
