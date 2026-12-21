@@ -33,6 +33,9 @@ MapControl {
 
     readonly property bool showWind: mandala.est.wind.status.value > 0 || mandala.est.wind.speed.value > 0
 
+    // number tiles with history charts, a customized layout may hide them by name
+    readonly property bool showTiles: !(ui.main && ui.main.itemVisible) || ui.main.itemVisible("map_tiles")
+
     readonly property real margins: Style.spacing
 
     //initial animation
@@ -106,15 +109,31 @@ MapControl {
         RowLayout {
             id: info
             anchors.left: parent.left
+            anchors.right: parent.right
             anchors.bottom: bottom.bottom
-            anchors.bottomMargin: status.implicitHeight+margins
-            spacing: Style.spacing
+            anchors.bottomMargin: bottom.height+margins
+            spacing: Style.spacing*2
             Loader {
                 id: wind
+                Layout.alignment: Qt.AlignLeft|Qt.AlignBottom
                 active: showWind
                 // asynchronous: true
                 sourceComponent: Component { Wind { } }
                 visible: wind.status===Loader.Ready
+            }
+            NumbersTiles {
+                Layout.alignment: Qt.AlignLeft|Qt.AlignBottom
+                visible: showTiles
+                settingsName: "map_tiles"
+                defaults: [
+                    {"bind": "est.pos.altitude", "title": "ALT", "prec": "0"},
+                    {"bind": "est.air.airspeed", "title": "AIRSPEED", "prec": "1"},
+                    {"bind": "est.pos.vspeed", "title": "VSPEED", "prec": "1"},
+                ]
+            }
+            Item {
+                // keeps the row at the left edge
+                Layout.fillWidth: true
             }
         }
         RowLayout {

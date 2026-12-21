@@ -29,6 +29,7 @@ FactMenuPopup {
 
     property alias defaults: menuFact.defaults
     property alias settingsName: menuFact.settingsName
+    property alias tiles: menuFact.tiles
 
     signal accepted()
 

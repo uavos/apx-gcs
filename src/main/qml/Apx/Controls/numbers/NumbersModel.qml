@@ -40,6 +40,14 @@ ObjectModel {
     property bool light: false
     property bool fixedWidth: false
 
+    // show numbers as tiles with history charts (NumbersTile) of this width
+    property bool tiles: false
+    property real itemWidth: itemHeight*2
+    // tiles: size of the tile contents
+    property real unitSize: itemHeight/3
+    // tiles: some number of the shown set has the second line with nautical units
+    property bool nauticalRow: false
+
     property string settingsName: "default"
 
 
@@ -87,7 +95,30 @@ ObjectModel {
                 console.warn("Can't parse numbers.json: "+e)
             }
         }
+        // keep the items (and their history) when nothing has changed for this panel
+        var listJson=JSON.stringify(list)
+        if(loaded && listJson===loadedList)
+            return
+        loaded=true
+        loadedList=listJson
         updateNumbers(list)
+    }
+
+    property bool loaded: false
+    property string loadedList
+
+    // sets are shared by all panels: reload when any panel saves them.
+    // The editor writes several files and the active set in one go, reload once after that.
+    property Connections prefsConnection: Connections {
+        target: application.prefs
+        function onFileChanged(name) {
+            if(name.startsWith("numbers"))
+                reloadTimer.restart()
+        }
+    }
+    property Timer reloadTimer: Timer {
+        interval: 1
+        onTriggered: model.loadSettings()
     }
 
     Component.onCompleted: {
@@ -117,14 +148,30 @@ ObjectModel {
 
     function updateNumbers(list)
     {
+        // tiles keep the history of their charts when they are recreated
+        var history={}
+        for(var h in objList){
+            var o=objList[h]
+            if(!(o && o.historyKey && o.saveHistory))
+                continue
+            if(!history[o.historyKey])
+                history[o.historyKey]=[]
+            history[o.historyKey].push(o.saveHistory())
+        }
         clearObjList()
         model.clear()
+        var nautical=false
+        for(var k in list){
+            if(list[k].nautical===true || list[k].nautical==="true")
+                nautical=true
+        }
+        nauticalRow=model.tiles && nautical
         model.minimumWidth=itemHeight*3
         var eventObjects=[]
         for(var i in list){
             var n=list[i]
             //console.log(n.bind)
-            var s="import QtQuick; NumbersItem {"
+            var s="import QtQuick; "+(model.tiles?"NumbersTile":"NumbersItem")+" {"
             s+="light: "+light+";"
             s+="fixedWidth: "+model.fixedWidth+";"
 
@@ -145,6 +192,17 @@ ObjectModel {
             }else{
                 s+="property var v: "+n.bind+";"
             }
+            var rateFact=null
+            if(model.tiles){
+                s+="chartValue: "+(avg?"(avgValue===undefined?v:avgValue)":"v")+";"
+                if(n.rate){
+                    s+="rateCustom: true;"
+                    s+="rateValue: (function(value){return ("+n.rate+")})("+cv+");"
+                    // a single fact: its units are shown
+                    if(n.rate.match(/^[a-z]\w*(\.\w+)+$/) && !n.rate.includes(".value"))
+                        rateFact=apx.fleet.current.mandala.fact(n.rate, true)
+                }
+            }
             if(avg){
                 s+="avgEnabled: true;"
                 s+="avgWindow: "+avgt+";"
@@ -159,10 +217,9 @@ ObjectModel {
             }else if(!f){
                 s+="value: v;"
             }
-            if(n.act || n.adv || n.warn || n.alarm){
+            // on the map only an action makes the number a button
+            if(n.act || (!(light || model.tiles) && (n.adv || n.warn || n.alarm))){
                 s+="enabled: true;"
-            }
-            if(n.act || n.adv || n.warn || n.alarm){
                 s+="onTriggered: {"+n.act+"}"
                 s+="HoverHandler {acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; cursorShape: Qt.PointingHandCursor}"
             }
@@ -179,11 +236,24 @@ ObjectModel {
             }*/
 
             obj.height=Qt.binding(function(){return itemHeight})
+            if(model.tiles){
+                obj.width=Qt.binding(function(){return itemWidth})
+                obj.unitSize=Qt.binding(function(){return unitSize})
+                obj.nauticalRow=Qt.binding(function(){return nauticalRow})
+                if(rateFact)
+                    obj.rateUnits=rateFact.units
+            }
             for(var p in n){
                 if(p==="visible")continue
                 if(typeof(obj[p])=='undefined')continue
                 if(n[p]==="")continue
                 obj[p]=n[p]
+            }
+            if(model.tiles){
+                obj.historyKey=n.bind+"|"+(avg?avgt:"")
+                var saved=history[obj.historyKey]
+                if(saved && saved.length>0)
+                    obj.restoreHistory(saved.shift())
             }
             objList.push(obj)
             if(n.visible === false)
@@ -213,7 +283,8 @@ ObjectModel {
         if (c.status === Component.Ready) {
             var obj = c.createObject(ui.window,{
                                          "defaults": model.defaults,
-                                         "settingsName": model.settingsName
+                                         "settingsName": model.settingsName,
+                                         "tiles": model.tiles
                                      })
             popup=obj
             popup.accepted.connect(loadSettings)

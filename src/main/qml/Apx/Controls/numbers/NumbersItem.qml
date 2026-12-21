@@ -30,10 +30,22 @@ ValueButton {
     property bool fixedWidth: false
 
     alerts: true
-    normalColor: light?"#555":normalColor
+    normalColor: light?"#d9141a20":normalColor
     activeColor: Qt.darker(Material.color(Material.LightBlue),1.5)
 
+    leftPadding: light?height*0.15:padding+1
+    rightPadding: leftPadding
 
+    // on the map: the standard background is almost transparent when the button is disabled
+    Component {
+        id: mapBackground
+        Rectangle {
+            radius: control.height*0.12
+            color: control.color
+            border.width: 1
+            border.color: (control.enabled && control.hovered)?"#60ffffff":"#20ffffff"
+        }
+    }
 
     property string title: fact?fact.name:""
     text: title
@@ -65,6 +77,23 @@ ValueButton {
             _avgSum-=_avgSamples.shift().v
     }
 
+    // the averaged values, to continue the average in another item with the same window
+    function avgState()
+    {
+        return _avgSamples.slice()
+    }
+    function avgRestore(samples)
+    {
+        if(!(samples instanceof Array) || samples.length<=0) return
+        _avgSamples=samples.slice()
+        var sum=0
+        for(var i=0;i<_avgSamples.length;++i)
+            sum+=_avgSamples[i].v
+        _avgSum=sum
+        _avgTrim(Date.now())
+        avgValue=_avgSum/_avgSamples.length
+    }
+
     // cleanup when values stop coming, also recompute sum to avoid float drift
     Timer {
         running: control.avgEnabled
@@ -90,6 +119,8 @@ ValueButton {
 
     //ensure width only grows
     Component.onCompleted: {
+        if(light)
+            background=mapBackground.createObject(control)
         if(fixedWidth){
             implicitWidth=height
         }else{
