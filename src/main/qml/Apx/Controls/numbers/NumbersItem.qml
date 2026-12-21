@@ -65,6 +65,23 @@ ValueButton {
             _avgSum-=_avgSamples.shift().v
     }
 
+    // the averaged values, to continue the average in another item with the same window
+    function avgState()
+    {
+        return _avgSamples.slice()
+    }
+    function avgRestore(samples)
+    {
+        if(!(samples instanceof Array) || samples.length<=0) return
+        _avgSamples=samples.slice()
+        var sum=0
+        for(var i=0;i<_avgSamples.length;++i)
+            sum+=_avgSamples[i].v
+        _avgSum=sum
+        _avgTrim(Date.now())
+        avgValue=_avgSum/_avgSamples.length
+    }
+
     // cleanup when values stop coming, also recompute sum to avoid float drift
     Timer {
         running: control.avgEnabled

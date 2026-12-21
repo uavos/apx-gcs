@@ -102,12 +102,20 @@ NumbersItem {
     property string historyKey
     function saveHistory()
     {
-        return contentItem && contentItem.saveHistory ? contentItem.saveHistory() : undefined
+        return {
+            "chart": (contentItem && contentItem.saveHistory)?contentItem.saveHistory():undefined,
+            "avg": avgEnabled?avgState():undefined
+        }
     }
     function restoreHistory(h)
     {
-        if(h && contentItem && contentItem.restoreHistory)
-            contentItem.restoreHistory(h)
+        if(!h) return
+        // the moving average first: the chart continues from the averaged value,
+        // not from the raw one the new item has started with
+        if(h.avg && avgEnabled)
+            avgRestore(h.avg)
+        if(h.chart && contentItem && contentItem.restoreHistory)
+            contentItem.restoreHistory(h.chart)
     }
 
     // digits after the decimal point of the displayed value
