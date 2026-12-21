@@ -279,7 +279,7 @@ RowLayout {
     }
     Loader {
         Layout.fillHeight: true
-        active: Qt.platform.os === "linux"
+        active: Qt.platform.os === "linux" || Qt.platform.os === "android"
         visible: active
         sourceComponent: Component {
             ActionButton {
