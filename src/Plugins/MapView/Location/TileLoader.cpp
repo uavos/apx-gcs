@@ -33,7 +33,7 @@
 
 #define TILE_SIZE 256
 #define TILE_ZOOM_MIN 2
-#define TILE_UP_MAX 5                // zoom levels above a tile its layer may be drawn of
+#define TILE_UP_MAX 6                // zoom levels above a tile its layer may be drawn of: EOX, 14 of 20
 #define TILE_UP_FILE 22              // the same for a map in a file, up to zoom 0: nothing is asked of a server
 #define TILE_LAYERS_MAX 4            // layers of a map
 #define TILE_FETCHED_MAX (32 * 1024) // [KB] layer tiles held in memory
@@ -50,8 +50,11 @@
 #define SESSION_MARGIN 60000 // [ms] a session is asked anew this long before it ends
 #define REFUSED_PAUSE 10000  // [ms] a server that refused is not asked again for this long
 
-static const QString ESRI_SERVER = QStringLiteral(
-    "https://server.arcgisonline.com/ArcGIS/rest/services");
+// Esri's servers for applications, a tile is asked with the key: images and static tiles
+static const QString ESRI_IMAGES = QStringLiteral(
+    "https://ibasemaps-api.arcgis.com/arcgis/rest/services");
+static const QString ESRI_STATIC = QStringLiteral(
+    "https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1");
 static const QString GOOGLE_API = QStringLiteral("https://tile.googleapis.com");
 
 TileLoader *TileLoader::_instance = nullptr;
@@ -898,8 +901,7 @@ void TileLoader::request(quint64 uid)
     const auto &tmap = _maps.at(m);
 
     // a plugin is asked offline too: it may keep tiles of its own; a file is read as ever
-    const bool network = tmap.kind == TileMap::Esri || tmap.kind == TileMap::Google;
-    const bool offline = f_offline->value().toBool() && network;
+    const bool offline = f_offline->value().toBool() && network(tmap);
     const auto reason = offline ? tr("Offline mode") : locked(tmap);
     if (!reason.isEmpty()) {
         failed(uid, reason);
@@ -918,6 +920,10 @@ void TileLoader::request(quint64 uid)
     for (int i = 0; i < layers; ++i) {
         Layer layer;
         layer.up = up;
+        // Esri's static tiles are 512 px: one is the four tiles of the next zoom, a part of it
+        // is drawn pixel to pixel and its names are of the size they are meant to be
+        if (tmap.kind == TileMap::Esri && esriStatic(i == 0 ? tmap.source : tmap.over.at(i - 1)))
+            layer.up = qMax(1, up);
         job.layers.append(layer);
     }
     _jobs.insert(uid, job);
@@ -961,7 +967,7 @@ void TileLoader::fetch(quint64 key)
 
     // Offline mode may be set since the tile was asked: a session given later, a tile of the
     // zoom above. Nothing is asked of a server then; a plugin and a file are asked as ever.
-    if (f_offline->value().toBool() && (tmap.kind == TileMap::Esri || tmap.kind == TileMap::Google)) {
+    if (f_offline->value().toBool() && network(tmap)) {
         failFlight(key, tr("Offline mode"));
         return;
     }
@@ -1013,14 +1019,21 @@ void TileLoader::fetch(quint64 key)
     }
         return;
 
-    case TileMap::Esri:
-        // row before column
-        address = QString("%1/%2/MapServer/tile/%3/%4/%5")
-                      .arg(ESRI_SERVER, layer == 0 ? tmap.source : tmap.over.at(layer - 1))
-                      .arg(z)
-                      .arg(ty)
-                      .arg(tx);
+    case TileMap::Address:
+        address = layer == 0 ? tmap.source : tmap.over.at(layer - 1);
+        address.replace("{z}", QString::number(z));
+        address.replace("{x}", QString::number(tx));
+        address.replace("{y}", QString::number(ty));
         break;
+
+    case TileMap::Esri: {
+        // row before column
+        const auto source = layer == 0 ? tmap.source : tmap.over.at(layer - 1);
+        address = (esriStatic(source) ? ESRI_STATIC + '/' + source + "/static/tile/"
+                                      : ESRI_IMAGES + '/' + source + "/MapServer/tile/")
+                  + QString::number(z) + '/' + QString::number(ty) + '/' + QString::number(tx)
+                  + "?token=" + QString::fromLatin1(QUrl::toPercentEncoding(_keys.value(tmap.key)));
+    } break;
 
     case TileMap::Google: {
         auto &session = _sessions[m];
@@ -1056,11 +1069,12 @@ void TileLoader::prepare(QNetworkRequest *request)
 
 QString TileLoader::refusal(QNetworkReply *reply, const QByteArray &body)
 {
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (status > 0) {
-        // Google says why in its answer
-        const auto answer = QJsonDocument::fromJson(body).object();
-        auto said = answer.value("error").toObject().value("message").toString();
+        // Google and Esri say why in their answer
+        const auto error = QJsonDocument::fromJson(body).object().value("error").toObject();
+        status = error.value("code").toInt(status);
+        auto said = error.value("message").toString();
         if (said.isEmpty())
             said = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
         return QString("%1 %2").arg(status).arg(said).trimmed();
@@ -1086,16 +1100,27 @@ void TileLoader::fetched()
     const int layer = layerIndex(key);
     const auto &tmap = _maps.at(m);
 
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     QByteArray data = reply->readAll();
+    bool error = reply->error() != QNetworkReply::NoError;
+
+    // Esri answers 200 to a key it does not take, the refusal where the picture would be
+    if (tmap.kind == TileMap::Esri && !isImage(data)) {
+        const auto said = QJsonDocument::fromJson(data).object().value("error").toObject();
+        if (!said.isEmpty()) {
+            status = said.value("code").toInt(status);
+            error = true;
+        }
+    }
 
     // none there: past its coverage, or a zoom it has not
     bool none = status == 404 || status == 204;
 
-    if (!none && reply->error() != QNetworkReply::NoError) {
+    if (!none && error) {
         const auto reason = refusal(reply, data);
         const bool refused = !tmap.key.isEmpty()
-                             && (status == 400 || status == 401 || status == 403 || status == 429);
+                             && (status == 400 || status == 401 || status == 403 || status == 429
+                                 || status == 498 || status == 499); // Esri: token invalid, required
         if (refused) {
             // refused by the key or its quota: not asked for every tile waiting
             auto &session = _sessions[m];
@@ -1131,7 +1156,9 @@ void TileLoader::fetched()
     if (age.hasMatch())
         fresh = now + age.captured(1).toLongLong() * 1000;
 
-    sourceUp(m);
+    // a layer given tells nothing of the other refused just now
+    if (tmap.key.isEmpty() || now >= _sessions.value(m).refusedUntil)
+        sourceUp(m);
     _fetched.insert(key, new Fetched{data, fresh}, qMax(1, int(data.size() / 1024)));
 
     const auto tiles = _flights.take(key);
@@ -1326,10 +1353,9 @@ bool TileLoader::isImage(const QByteArray &data)
 
 bool TileLoader::esriBlank(const QByteArray &data)
 {
-    // Esri's server answers a picture where it has no map at the zoom, never an error:
-    // a grey JPEG saying map data is not yet available, a clear PNG from a layer of names.
-    // The same bytes from every service and at every zoom, told by size and FNV-1a sum
-    // (as in GCX, measured again 2026-12-01).
+    // Esri's image server answers a picture where it has no map at the zoom, never an error:
+    // a grey JPEG saying map data is not yet available. The same bytes at every zoom,
+    // told by size and FNV-1a sum (as in GCX, measured 2026-12-01 at the public server).
     struct Blank
     {
         qsizetype size;
@@ -1337,7 +1363,6 @@ bool TileLoader::esriBlank(const QByteArray &data)
     };
     static const Blank blanks[] = {
         {2521, 0x92d9118f},
-        {875, 0x75634762},
     };
     for (const auto &blank : blanks) {
         if (data.size() != blank.size)

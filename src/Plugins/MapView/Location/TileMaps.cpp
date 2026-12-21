@@ -22,31 +22,128 @@
 #include "TileMaps.h"
 
 // Addresses and credits are each provider's own, as read for GCX (plugins/map/tiles):
-// - Esri: public tile addresses with no key
+// - EOX: Sentinel-2 cloudless of 2016, CC BY 4.0, no key; the later years are CC BY-NC-SA
+// - Esri: its servers for applications, with a key of the user's. The public addresses that
+//   ask no key are licensed to holders of an ArcGIS subscription: never asked
 // - Google: Map Tiles API with a key of the user's
+//
+// The first map is the one drawn where nothing else is chosen: it must ask no key.
 //
 // The tiles the user looked at are kept on disk for every map and shown from there after.
 // Nothing is downloaded ahead of what is looked at.
 
 static QList<TileMap> maps()
 {
+    // row before column
+    const auto eox = [](const char *layer, const char *format = "jpg") {
+        return QString("https://tiles.maps.eox.at/wmts/1.0.0/%1_3857/default/g/{z}/{y}/{x}.%2").arg(layer, format);
+    };
+    const QString eoxMaps = QStringLiteral("<a href=\"https://maps.eox.at\">EOX::Maps</a>");
+    const QString eoxImagery = QStringLiteral(
+        "<a href=\"https://cloudless.eox.at\">EOxCloudless</a> by EOX IT Services GmbH"
+        " (Contains modified Copernicus Sentinel data 2016)");
+    const QString osm = QStringLiteral(
+        "Data © <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors");
+    const QString eoxOthers = QStringLiteral(" and <a href=\"https://maps.eox.at/#data\">others</a>");
+    const QString eoxRendering = QStringLiteral(", Rendering © <a href=\"https://eox.at\">EOX</a>");
+    const QString mapServer = QStringLiteral(
+        " and <a href=\"https://github.com/mapserver/basemaps\">MapServer</a>");
+    const QString nasa = QStringLiteral("© <a href=\"https://www.nasa.gov\">NASA</a>");
+    const int eoxZoom = 14; // the imagery's own, 10 m a pixel, and the last of the names
     const QString esri = QStringLiteral("Powered by <a href=\"https://www.esri.com/\">Esri</a> — ");
     const QString esriNames = QStringLiteral(
-        "HERE, Garmin, © OpenStreetMap contributors, GIS User Community");
+        "TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, GIS User Community");
     const QString esriImagery = QStringLiteral("Vantor, Earthstar Geographics");
     // the copyright of the data in view is added, see TileLoader::mapAttribution
     const QString google = QStringLiteral("Google Maps");
     return {
+        {"eox",
+         "hybrid",
+         "Sentinel-2 cloudless 2016 with roads and places",
+         TileMap::Address,
+         eox("s2cloudless"),
+         {eox("streets", "png"), eox("overlay_bright", "png")},
+         eoxMaps + ": " + eoxImagery + ", " + osm + eoxRendering + mapServer,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "satellite",
+         "Sentinel-2 cloudless 2016",
+         TileMap::Address,
+         eox("s2cloudless"),
+         {},
+         eoxMaps + ": " + eoxImagery,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "street",
+         "OpenStreetMap by EOX",
+         TileMap::Address,
+         eox("osm"),
+         {},
+         eoxMaps + ": " + osm + eoxRendering + mapServer,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "terrain",
+         "Terrain by EOX",
+         TileMap::Address,
+         eox("terrain"),
+         {eox("overlay_bright", "png")},
+         eoxMaps + ": " + osm + eoxOthers + eoxRendering + mapServer,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "light",
+         "Terrain Light by EOX",
+         TileMap::Address,
+         eox("terrain-light"),
+         {eox("overlay", "png")},
+         eoxMaps + ": " + osm + eoxOthers + eoxRendering + mapServer,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "bluemarble",
+         "Blue Marble by NASA",
+         TileMap::Address,
+         eox("bluemarble"),
+         {},
+         eoxMaps + ": " + nasa,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "blackmarble",
+         "Black Marble by NASA, lights at night",
+         TileMap::Address,
+         eox("blackmarble"),
+         {},
+         eoxMaps + ": " + nasa,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         true},
         {"esri",
          "hybrid",
-         "Esri World Imagery with places and roads",
+         "Esri World Imagery with labels",
          TileMap::Esri,
          "World_Imagery",
-         {"Reference/World_Boundaries_and_Places", "Reference/World_Transportation"},
+         {"arcgis/imagery/labels"},
          esri + esriNames + ", " + esriImagery,
          20,
          TileKeep::Cache,
-         {},
+         "esri",
          false},
         {"esri",
          "satellite",
@@ -57,29 +154,29 @@ static QList<TileMap> maps()
          esri + esriImagery + ", GIS User Community",
          20,
          TileKeep::Cache,
-         {},
+         "esri",
          false},
         {"esri",
          "street",
-         "Esri World Street Map",
+         "Esri Streets",
          TileMap::Esri,
-         "World_Street_Map",
+         "arcgis/streets",
          {},
          esri + esriNames,
-         19,
+         22,
          TileKeep::Cache,
-         {},
+         "esri",
          false},
         {"esri",
          "dark",
          "Esri Dark Gray",
          TileMap::Esri,
-         "Canvas/World_Dark_Gray_Base",
-         {"Canvas/World_Dark_Gray_Reference"},
-         esri + esriNames,
-         16,
-         TileKeep::Cache,
+         "arcgis/dark-gray",
          {},
+         esri + esriNames,
+         22,
+         TileKeep::Cache,
+         "esri",
          true},
         {"google",
          "hybrid",
@@ -117,6 +214,10 @@ const QList<TileMap> &TileMaps::all()
 const QList<TileKey> &TileMaps::keys()
 {
     static const QList<TileKey> list = {
+        {"esri",
+         "Esri API key",
+         "ArcGIS Location Platform key with the Basemaps privileges, Static basemap tiles among them, "
+         "from location.arcgis.com"},
         {"google",
          "Google API key",
          "Google Maps Platform key with the Map Tiles API enabled, from console.cloud.google.com"},

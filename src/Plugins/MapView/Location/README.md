@@ -9,12 +9,15 @@ settings (`Preferences` of the Mission Planner): `Tiles provider` and `Map type`
 
 ## Providers
 
-| Provider | Map types                           | Key            |
-| -------- | ----------------------------------- | -------------- |
-| `esri`   | hybrid, satellite, street, dark     | no             |
+| Provider | Map types                                                             | Key            |
+| -------- | --------------------------------------------------------------------- | -------------- |
+| `eox`    | hybrid, satellite, street, terrain, light, bluemarble, blackmarble    | no             |
+| `esri`   | hybrid, satellite, street, dark     | Esri API key   |
 | `google` | hybrid, satellite, roadmap, terrain | Google API key |
 
-The default map is `esri` `hybrid`: Esri World Imagery with places and roads named over it.
+The default map is `eox` `hybrid`: Sentinel-2 cloudless 2016 by EOX with roads and places over it,
+free to use with its credit shown. It is 10 m a pixel (zoom 14), shown enlarged at the zooms past
+that. For detailed imagery choose Esri or Google and give a key of your own.
 It is drawn too while the provider chosen is not there (its plugin is not loaded, the drive with
 its file is not connected): the choice is kept, and drawn again once the provider is back.
 
@@ -27,9 +30,15 @@ loader, the tiles are the plugin's to give. Such a plugin may add its own entrie
 
 ## API keys
 
-Google maps are asked of the Google Map Tiles API with a key of your own, given in `API keys`
-of the map view settings: a Google Maps Platform API key with the Map Tiles API enabled (it
-needs a billing account). Restrict the key to the Map Tiles API and set a daily quota in the
+Esri and Google maps are drawn only with a key of your own, given in `API keys` of the map view
+settings. The terms of the provider are those of the owner of the key: check that they allow your
+use.
+
+Esri: an ArcGIS Location Platform API key with the Basemaps privileges, Static basemap tiles among
+them, from [location.arcgis.com](https://location.arcgis.com/credentials/). The key serves every
+Esri map and is sent to Esri only.
+
+Google: a Google Maps Platform API key with the Map Tiles API enabled (it needs a billing account). Restrict the key to the Map Tiles API and set a daily quota in the
 Google Cloud console. The key serves every Google map and is sent to Google only.
 
 Keys are kept in the keychain of the system only: Keychain on macOS, the Secret Service (GNOME
@@ -56,13 +65,13 @@ plugins alike, where the loader always kept them:
 with no connection, in `Offline mode` and with no key too. Tiles kept by the versions before
 are shown as they are. Nothing is downloaded ahead of what is looked at.
 
-A tile of Esri and Google is fresh for as long as the server said when it was fetched (a day
-for Esri). One out of date is shown as it is kept, with no connection and in `Offline mode`
+A tile of EOX, Esri and Google is fresh for as long as the server said when it was fetched (a week
+for EOX). One out of date is shown as it is kept, with no connection and in `Offline mode`
 too, and is fetched anew in the background where there is a connection: the next time it is
 looked at it is the new one.
 
 The time a tile is fresh until is kept as the modification time of its file, there is no list
-apart: a tile fetched now has a modification time ahead of now, a day for Esri. A tile kept by
+apart: a tile fetched now has a modification time ahead of now, a week for EOX. A tile kept by
 the versions before has the time it was downloaded there, so it is out of date and is fetched
 anew once when looked at with a connection.
 

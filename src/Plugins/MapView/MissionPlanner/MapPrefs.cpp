@@ -36,7 +36,7 @@ MapPrefs::MapPrefs(Fact *parent)
                           tr("Source of the map tiles"),
                           Text | PersistentValue,
                           "earth-box");
-    f_provider->setDefaultValue("esri");
+    f_provider->setDefaultValue("eox");
 
     f_type = new Fact(this,
                       "maptype",

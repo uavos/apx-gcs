@@ -32,7 +32,8 @@ enum class TileKeep {
 struct TileMap
 {
     enum Kind {
-        Esri,     // source is a service of Esri's public tile server
+        Address,  // source is the address of a tile, with {z}, {x} and {y} in it
+        Esri,     // source is an image service of Esri, or a style of its static tiles (arcgis/...)
         Google,   // source is a map type of the Google Map Tiles API
         External, // tiles are given by the plugin that added the map, see TileLoader::addProvider
         File,     // source is a PMTiles file the tiles are read from
@@ -43,7 +44,7 @@ struct TileMap
     QString title;
     Kind kind;
     QString source;
-    QStringList over;    // Esri: services drawn over the base, Google: layer types
+    QStringList over;    // Address: addresses drawn over the base, Esri: styles, Google: layer types
     QString attribution; // credit shown on the map, rich text
     int maxZoom;
     TileKeep keep;
@@ -53,7 +54,7 @@ struct TileMap
     bool hidden{};             // taken away: its index stays, it is listed and drawn no more
 
     QString id() const { return provider + '-' + type; }
-    int layers() const { return kind == Esri ? 1 + over.size() : 1; }
+    int layers() const { return kind == Address || kind == Esri ? 1 + over.size() : 1; }
     bool keeps() const { return keep != TileKeep::None; }
 };
 

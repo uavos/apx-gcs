@@ -225,6 +225,8 @@ private:
     static QByteArray compose(QList<Piece> pieces, int x, int y);
 
     static bool isImage(const QByteArray &data);
+    // a source of Esri that is a style of its static tiles, not an image service
+    static bool esriStatic(const QString &source) { return source.startsWith("arcgis/"); }
     static bool esriBlank(const QByteArray &data);
 
     // Google Map Tiles API: a tile is asked with a session of its kind of map.
@@ -266,7 +268,10 @@ private:
     void refresh(quint64 uid);
     QSet<quint64> _refreshing;            // tiles shown out of date, being fetched anew
     QHash<quint64, qint64> _refreshTried; // [ms] since epoch, not tried again at once
-    static bool network(const TileMap &map) { return map.kind == TileMap::Esri || map.kind == TileMap::Google; }
+    static bool network(const TileMap &map)
+    {
+        return map.kind == TileMap::Address || map.kind == TileMap::Esri || map.kind == TileMap::Google;
+    }
 
     // Tiles are kept where the loader always kept them:
     //   maps/<provider>/<ProviderType>/<version>/<zoom>/<tile>.jpg
