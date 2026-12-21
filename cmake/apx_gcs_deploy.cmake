@@ -1,5 +1,10 @@
 set(APX_DEPLOY_DIR ${CMAKE_CURRENT_BINARY_DIR}/deploy)
 
+if(ANDROID)
+    # Qt creates the APK/AAB targets itself (apk and aab).
+    return()
+endif()
+
 if(CMAKE_BUILD_TYPE STREQUAL Release)
     add_custom_target(
         deploy_bundle

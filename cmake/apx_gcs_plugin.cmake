@@ -37,6 +37,11 @@ function(apx_plugin)
                    LIBRARY_OUTPUT_DIRECTORY ${APX_PLUGINS_OUTPUT_DIRECTORY}
     )
 
+    if(ANDROID)
+        # Android only packages native libraries whose names start with "lib".
+        set_target_properties(${target} PROPERTIES PREFIX "lib")
+    endif()
+
     apx_qt(${target} ${QT})
 
     set_property(GLOBAL APPEND PROPERTY APX_PLUGINS ${target})

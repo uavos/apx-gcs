@@ -3,7 +3,44 @@ set(target ${PROJECT_NAME})
 set(SRCS "*.[ch]*;qml")
 apx_glob_srcs(SRCS)
 
-add_executable(${target} ${SRCS})
+qt_add_executable(${target} ${SRCS})
+
+if(ANDROID)
+    set(android_package_dir "${CMAKE_CURRENT_BINARY_DIR}/android-package")
+
+    file(MAKE_DIRECTORY "${android_package_dir}/assets/data")
+
+    file(COPY "${APX_RESOURCES_DIR}/"
+        DESTINATION "${android_package_dir}/assets/data"
+    )
+
+    set_target_properties(${target} PROPERTIES
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${android_package_dir}"
+    )
+    set_target_properties(
+        ${target}
+        PROPERTIES QT_ANDROID_PACKAGE_NAME "com.uavos.apx.gcs"
+                   QT_ANDROID_APP_NAME "APX Ground Control"
+                   QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
+                   QT_ANDROID_SCREEN_ORIENTATION "landscape"
+    )
+
+    # androiddeployqt does not discover the Qt dependencies of libraries listed
+    # only in QT_ANDROID_EXTRA_LIBS. Make the plugin-only modules visible from
+    # the application target so they are deployed into the APK as well.
+    target_link_libraries(
+        ${target}
+        PRIVATE Qt6::Concurrent Qt6::Location Qt6::Multimedia Qt6::PrintSupport
+                Qt6::QuickWidgets Qt6::TextToSpeech
+    )
+
+    # Built-in APX plugins are loaded dynamically, so explicitly put them into the APK.
+    get_property(apx_android_plugins GLOBAL PROPERTY APX_PLUGINS)
+    foreach(plugin IN LISTS apx_android_plugins)
+        add_dependencies(${target} ${plugin})
+        set_property(TARGET ${target} APPEND PROPERTY QT_ANDROID_EXTRA_LIBS "$<TARGET_FILE:${plugin}>")
+    endforeach()
+endif()
 
 apx_qrc(${target} BASE "qml" SRCS "**")
 
@@ -71,4 +108,15 @@ elseif(UNIX AND NOT APPLE)
 
 elseif(WIN32)
     message(WARNING "Not implemented")
+endif()
+
+if(ANDROID)
+    set(OPENSSL_ANDROID_DIR
+        "$ENV{HOME}/work/android_openssl/ssl_3/${ANDROID_ABI}")
+
+    set_property(TARGET ${target} APPEND PROPERTY
+        QT_ANDROID_EXTRA_LIBS
+        "${OPENSSL_ANDROID_DIR}/libcrypto_3.so"
+        "${OPENSSL_ANDROID_DIR}/libssl_3.so"
+    )
 endif()
