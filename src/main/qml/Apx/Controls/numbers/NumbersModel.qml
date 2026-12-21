@@ -217,10 +217,9 @@ ObjectModel {
             }else if(!f){
                 s+="value: v;"
             }
-            if(n.act || n.adv || n.warn || n.alarm){
+            // on the map only an action makes the number a button
+            if(n.act || (!(light || model.tiles) && (n.adv || n.warn || n.alarm))){
                 s+="enabled: true;"
-            }
-            if(n.act || n.adv || n.warn || n.alarm){
                 s+="onTriggered: {"+n.act+"}"
                 s+="HoverHandler {acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; cursorShape: Qt.PointingHandCursor}"
             }

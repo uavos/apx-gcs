@@ -30,10 +30,22 @@ ValueButton {
     property bool fixedWidth: false
 
     alerts: true
-    normalColor: light?"#555":normalColor
+    normalColor: light?"#d9141a20":normalColor
     activeColor: Qt.darker(Material.color(Material.LightBlue),1.5)
 
+    leftPadding: light?height*0.15:padding+1
+    rightPadding: leftPadding
 
+    // on the map: the standard background is almost transparent when the button is disabled
+    Component {
+        id: mapBackground
+        Rectangle {
+            radius: control.height*0.12
+            color: control.color
+            border.width: 1
+            border.color: (control.enabled && control.hovered)?"#60ffffff":"#20ffffff"
+        }
+    }
 
     property string title: fact?fact.name:""
     text: title
@@ -107,6 +119,8 @@ ValueButton {
 
     //ensure width only grows
     Component.onCompleted: {
+        if(light)
+            background=mapBackground.createObject(control)
         if(fixedWidth){
             implicitWidth=height
         }else{

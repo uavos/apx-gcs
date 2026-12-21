@@ -70,7 +70,7 @@ RowLayout {
                 iconName: "note-plus-outline"
                 toolTip: qsTr("Edit display values")
                 onTriggered: numbersModel.edit()
-                opacity: ui.effects?(hovered?1:0.5):1
+                color: "#d9141a20"
             }
         }
         IconButton {
@@ -78,7 +78,7 @@ RowLayout {
             iconName: control.expanded?"chevron-down":"chart-line"
             toolTip: control.expanded?qsTr("Hide number tiles"):qsTr("Show number tiles")
             onTriggered: control.expanded=!control.expanded
-            opacity: ui.effects?(hovered?1:0.5):1
+            color: "#d9141a20"
         }
     }
 
