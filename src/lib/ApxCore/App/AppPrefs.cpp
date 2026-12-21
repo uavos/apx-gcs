@@ -44,8 +44,11 @@ void AppPrefs::saveFile(const QString &name, const QString &v)
         apxMsgW() << file.errorString();
         return;
     }
-    if (file.write(v.toUtf8().data()) != v.size()) {
+    // listeners reload the file: tell them only when all of it is on the disk
+    const QByteArray data = v.toUtf8();
+    if (file.write(data) != data.size() || !file.flush()) {
         apxMsgW() << file.errorString();
+        return;
     }
     file.close();
     emit fileChanged(name);
