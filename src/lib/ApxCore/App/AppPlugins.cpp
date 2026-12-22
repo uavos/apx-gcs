@@ -38,9 +38,12 @@ AppPlugins::AppPlugins(Fact *f_enabled, QObject *parent)
             sx.remove(k);
     }
 
+#ifndef Q_OS_ANDROID
+    // there is no plugin test tool in the Android package
     if (!check_tool.exists()) {
         qWarning() << "missing tool" << check_tool.absoluteFilePath();
     }
+#endif
 }
 AppPlugins::~AppPlugins()
 {

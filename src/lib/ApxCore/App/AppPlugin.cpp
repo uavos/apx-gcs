@@ -286,7 +286,9 @@ bool AppPlugin::checkLib(const QString &fname)
     _hash = h.result().toHex().toUpper();
 
     if (!tool.exists()) {
+#ifndef Q_OS_ANDROID
         qWarning() << "no tool:" << tool.absoluteFilePath();
+#endif
         return true;
     }
 
