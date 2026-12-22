@@ -75,7 +75,7 @@ RowLayout {
         }
         IconButton {
             size: control.itemSize
-            iconName: control.expanded?"chevron-down":"chart-line"
+            iconName: control.expanded?"chevron-down":"chart-box-outline"
             toolTip: control.expanded?qsTr("Hide number tiles"):qsTr("Show number tiles")
             onTriggered: control.expanded=!control.expanded
             color: "#d9141a20"
