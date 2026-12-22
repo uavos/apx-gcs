@@ -12,6 +12,13 @@ if(ANDROID)
 
     file(COPY "${APX_RESOURCES_DIR}/"
         DESTINATION "${android_package_dir}/assets/data"
+        PATTERN "android" EXCLUDE
+    )
+
+    # own manifest: the Qt template with the screen locked to landscape
+    configure_file(
+        "${APX_RESOURCES_DIR}/android/AndroidManifest.xml"
+        "${android_package_dir}/AndroidManifest.xml" COPYONLY
     )
 
     set_target_properties(${target} PROPERTIES
@@ -22,7 +29,9 @@ if(ANDROID)
         PROPERTIES QT_ANDROID_PACKAGE_NAME "com.uavos.apx.gcs"
                    QT_ANDROID_APP_NAME "APX Ground Control"
                    QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-                   QT_ANDROID_SCREEN_ORIENTATION "landscape"
+                   # plugins keep their QML in own sources: scan them too, so that
+                   # the QML modules they import get into the APK
+                   QT_QML_ROOT_PATH "${CMAKE_SOURCE_DIR}/src"
     )
 
     # androiddeployqt does not discover the Qt dependencies of libraries listed
@@ -111,12 +120,17 @@ elseif(WIN32)
 endif()
 
 if(ANDROID)
-    set(OPENSSL_ANDROID_DIR
-        "$ENV{HOME}/work/android_openssl/ssl_3/${ANDROID_ABI}")
+    # OpenSSL is not a part of Qt for Android: https://github.com/KDAB/android_openssl
+    set(APX_ANDROID_OPENSSL_DIR "" CACHE PATH "Path to the android_openssl repository")
 
-    set_property(TARGET ${target} APPEND PROPERTY
-        QT_ANDROID_EXTRA_LIBS
-        "${OPENSSL_ANDROID_DIR}/libcrypto_3.so"
-        "${OPENSSL_ANDROID_DIR}/libssl_3.so"
-    )
+    if(APX_ANDROID_OPENSSL_DIR)
+        set(openssl_dir "${APX_ANDROID_OPENSSL_DIR}/ssl_3/${ANDROID_ABI}")
+        set_property(TARGET ${target} APPEND PROPERTY
+            QT_ANDROID_EXTRA_LIBS
+            "${openssl_dir}/libcrypto_3.so"
+            "${openssl_dir}/libssl_3.so"
+        )
+    else()
+        message(WARNING "APX_ANDROID_OPENSSL_DIR is not set: the package gets no TLS support")
+    endif()
 endif()
