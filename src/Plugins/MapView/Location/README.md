@@ -26,7 +26,8 @@ its file is not connected): the choice is kept, and drawn again once the provide
 A plugin may add a provider of its own to the tiles loader (`addProvider`): its maps are
 listed in `Tiles provider` with those above, chosen with no restart and drawn through the
 loader, the tiles are the plugin's to give. Such a plugin may add its own entries to the
-`Tile loader` menu; the visible area of the map is told to it.
+`Tile loader` menu, listed in the tools once there are any; the visible area of the map is
+told to it.
 
 ## API keys
 
@@ -81,7 +82,7 @@ file, set as the tile is shown from disk; the time a tile was downloaded is not 
 
 ## PMTiles
 
-`PMTiles` of the `Tile loader` menu adds maps kept in [PMTiles](https://github.com/protomaps/PMTiles)
+`PMTiles` of the map view settings adds maps kept in [PMTiles](https://github.com/protomaps/PMTiles)
 files: `Add file` picks a file, and the map is listed in `Tiles provider` under the name of the
 file, with the map type `map`. Its tiles are read from the file, with no connection too, and
 are not kept anywhere else. `Remove` in the entry of a file takes the map away, the file stays.

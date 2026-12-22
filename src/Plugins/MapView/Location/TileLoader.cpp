@@ -101,6 +101,13 @@ TileLoader::TileLoader(Fact *parent)
     f_pmtiles_files->setVisible(false);
     connect(f_pmtiles_files, &Fact::valueChanged, this, &TileLoader::syncFiles);
 
+    // Offline mode and the maps in files are shown with the map view settings, see MapPrefs.
+    // The menu of the loader is listed in the tools for the entries of other plugins only
+    const auto listed = [this, own = size()]() { setVisible(size() > own); };
+    connect(this, &Fact::itemInserted, this, listed);
+    connect(this, &Fact::itemRemoved, this, listed);
+    listed();
+
     // tiles not drawn while offline are asked when online again
     connect(f_offline, &Fact::valueChanged, this, [this]() {
         if (f_offline->value().toBool())

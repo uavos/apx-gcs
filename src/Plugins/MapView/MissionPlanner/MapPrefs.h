@@ -30,6 +30,10 @@ class MapPrefs : public Fact
 public:
     explicit MapPrefs(Fact *parent = nullptr);
 
+    // offline mode and the maps in files are of the tiles loader, shown here
+    Fact *f_offline;
+    Fact *f_pmtiles;
+
     Fact *f_provider;
     Fact *f_type;
 
@@ -37,6 +41,7 @@ public:
     Fact *f_keys;
 
 private:
+    void updateLoader();
     void updateKeys();
     void keyEdited(Fact *f, const QString &name);
 };
