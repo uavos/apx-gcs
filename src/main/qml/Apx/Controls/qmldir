@@ -12,6 +12,7 @@ TelemetryReader   1.0 main/TelemetryReader.qml
 
 NumbersBox        1.0 numbers/NumbersBox.qml
 NumbersBar        1.0 numbers/NumbersBar.qml
+NumbersTiles      1.0 numbers/NumbersTiles.qml
 NumbersMenu       1.0 numbers/NumbersMenu.qml
 
 Commands          1.0 commands/Commands.qml

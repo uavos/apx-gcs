@@ -27,7 +27,7 @@ apx_lib(
     shared.crc
     shared.xbus
     shared.xbus.serial
-    shared.xbus.tcp
+    shared.net
     shared.xbus.telemetry
     shared.mandala
     QT
@@ -40,6 +40,9 @@ apx_lib(
     Svg
     Positioning
 )
+
+# secrets storage, see App/AppSecrets
+apx_keychain(${MODULE})
 
 apx_qrc(
     ${MODULE}

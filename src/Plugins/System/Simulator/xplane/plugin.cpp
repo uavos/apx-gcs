@@ -21,6 +21,7 @@
  */
 #include "XPLMDataAccess.h"
 #include "XPLMGraphics.h"
+#include "XPLMPlugin.h"
 #include "XPLMProcessing.h"
 #include "XPLMUtilities.h"
 #include <algorithm>
@@ -41,6 +42,8 @@
 
 #include <serial/CobsDecoder.h>
 #include <serial/CobsEncoder.h>
+
+#include "Launcher.h"
 
 static xbus::tcp::udp_client udp;
 
@@ -428,6 +431,8 @@ PLUGIN_API int XPluginStart(char *outName, char *outSig, char *outDesc)
     //xp.z = XPLMFindDataRef("sim/flightmodel/position/local_z");
 
     XPLMRegisterFlightLoopCallback(flightLoopCallback, 1.0, nullptr);
+
+    launcher::start();
     return 1;
 }
 
@@ -529,6 +534,8 @@ static float flightLoopCallback(float inElapsedSinceLastCall,
 
 PLUGIN_API void XPluginStop(void)
 {
+    launcher::stop();
+
     udp.close();
     enabled = false;
 }
@@ -536,6 +543,8 @@ PLUGIN_API void XPluginStop(void)
 PLUGIN_API void XPluginDisable(void)
 {
     printf("X-Plane plugin disabled\n");
+
+    launcher::disable();
 
     udp.close();
 
@@ -567,7 +576,21 @@ PLUGIN_API int XPluginEnable(void)
     XPLMSetDatai(XPLMFindDataRef("sim/operation/override/override_throttles"), 1);
     XPLMSetDatai(XPLMFindDataRef("sim/operation/override/override_joystick"), 1);
 
+    launcher::enable();
+
     enabled = true;
     return 1;
 }
-PLUGIN_API void XPluginReceiveMessage(XPLMPluginID inFromWho, long inMessage, void *inParam) {}
+PLUGIN_API void XPluginReceiveMessage(XPLMPluginID inFromWho, long inMessage, void *inParam)
+{
+    if (inFromWho != XPLM_PLUGIN_XPLANE)
+        return;
+
+    launcher::message(inMessage, inParam);
+
+    // the aircraft brings its datarefs along: request the channels again to bind them
+    if (inMessage == XPLM_MSG_PLANE_LOADED && inParam == nullptr) {
+        xpl_channels.count_valid = 0;
+        xpl_users.count_valid = 0;
+    }
+}

@@ -30,12 +30,21 @@
 
 int main(int argc, char *argv[])
 {
+#if defined(Q_OS_LINUX)
+    if (qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland")
+        qputenv("QSG_NO_VSYNC", "1");
+#endif
+
     QApplication::setAttribute(Qt::AA_CompressHighFrequencyEvents);
 
     AppGcs app(argc,
                argv,
                "Ground Control",
                QUrl(QStringLiteral("qrc:/Apx/Application/Application.qml")));
+
+    // files are opened by the instance which is already running
+    if (app.filesForwarded())
+        return 0;
 
 #if defined(Q_OS_MACOS) && QT_VERSION < QT_VERSION_CHECK(6, 12, 1)
     // QTBUG-149612: an accessibility client asking an item view for its selected row

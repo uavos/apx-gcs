@@ -59,6 +59,8 @@ Item {
 
     // interface elements hidden by the override file, by element name
     property var hiddenItems: []
+    // the override file of the main GCS sets it: the checklist opens itself when the unit is in TAXI
+    property bool checklistAuto: false
     function itemVisible(name)
     {
         return hiddenItems.indexOf(name) < 0
@@ -67,6 +69,13 @@ Item {
     //internal
     readonly property int instrumentsHeight: width*0.2
     readonly property color sepColor: "#244"
+
+    // Controls panel pages registered by plugins: {name, mode, source}
+    property var controlPages: []
+    function addControlPage(page)
+    {
+        controlPages = controlPages.concat([page])
+    }
 
     Settings {
         id: settings

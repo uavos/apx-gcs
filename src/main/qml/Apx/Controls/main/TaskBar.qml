@@ -121,6 +121,7 @@ RowLayout {
 
     IconButton {
         Layout.fillHeight: true
+        visible: groundControl.itemVisible("switchview")
         iconName: groundControl.maximized?"fullscreen-exit":"fullscreen"
         toolTip: qsTr("Switch view")
         onTriggered: groundControl.toggleState()

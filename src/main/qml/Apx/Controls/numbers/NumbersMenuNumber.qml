@@ -29,6 +29,10 @@ Fact {
 
     property bool newItem: false
 
+    // The editor is opened from a panel of tiles: options of tiles are shown.
+    // In the other panels they are hidden, their values are kept as they are.
+    property bool tiles: false
+
     property var data: ({})
 
     signal addTriggered()
@@ -48,7 +52,7 @@ Fact {
             var v=data[settingName(f)]
             if(f === mVisible && v === undefined)
                 continue
-            if(f === mAvg){
+            if(f === mAvg || f === mNautical){
                 f.value=(v === true || v === "true")
                 continue
             }
@@ -67,7 +71,7 @@ Fact {
                 data[settingName(f)]=!!f.value
                 continue
             }
-            if(f === mAvg){
+            if(f === mAvg || f === mNautical){
                 if(f.value) data[settingName(f)]=true
                 continue
             }
@@ -104,6 +108,8 @@ Fact {
             var f = child(i)
             if(!f.name) continue
             if(f.name === "title") continue
+            if(f.tileOnly && !number.tiles) continue
+            if(f === mNautical && !f.value) continue
             if(f.text === "") continue
             descrList.push(f.name.toUpperCase()+": "+f.text)
         }
@@ -206,6 +212,46 @@ Fact {
         visible: mAvg.value
         onValueChanged: updateDescr()
     }
+    // options of tiles
+    Fact {
+        property bool tileOnly: true
+        name: "trend"
+        title: qsTr("Trend window")
+        descr: qsTr("History of the tile chart in seconds, 60 by default")
+        flags: Fact.Text
+        visible: number.tiles
+        onValueChanged: updateDescr()
+    }
+    Fact {
+        id: mRate
+        property bool tileOnly: true
+        name: "rate"
+        title: qsTr("Rate")
+        descr: qsTr("Expression shown by the arrow")
+        flags: Fact.Text
+        visible: number.tiles
+        onValueChanged: updateDescr()
+    }
+    Fact {
+        property bool tileOnly: true
+        name: "ratet"
+        title: qsTr("Rate window")
+        descr: qsTr("The change per second is measured over this time in seconds, trend window by default")
+        flags: Fact.Text
+        visible: number.tiles && mRate.text.trim()===""
+        onValueChanged: updateDescr()
+    }
+    Fact {
+        id: mNautical
+        property bool tileOnly: true
+        name: "nautical"
+        title: qsTr("Nautical units")
+        descr: qsTr("Show the value in knots, feet or nautical miles below")
+        flags: Fact.Bool
+        value: false
+        visible: number.tiles
+        onValueChanged: updateDescr()
+    }
     //actions
     Fact {
         flags: (Fact.Action | Fact.Apply)
@@ -218,7 +264,7 @@ Fact {
         }
     }
     Fact {
-        flags: (Fact.Action | Fact.Remove | Fact.CloseOnTrigger)
+        flags: (Fact.Action | Fact.Remove | Fact.BackOnTrigger)
         title: qsTr("Remove")
         visible: !newItem
         icon: "delete"
