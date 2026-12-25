@@ -76,6 +76,11 @@ TelemetryPlayer::TelemetryPlayer(TelemetryReader *reader, Unit *unit, Fact *pare
     timer.setSingleShot(true);
     connect(&timer, &QTimer::timeout, this, &TelemetryPlayer::next);
 
+    // restart the stream once after the time position stops changing
+    seekTimer.setSingleShot(true);
+    seekTimer.setInterval(150);
+    connect(&seekTimer, &QTimer::timeout, this, &TelemetryPlayer::seek);
+
     // connect(telemetry->f_records, &TelemetryRecords::recordIdChanged, this, &TelemetryPlayer::reset);
     connect(reader, &TelemetryReader::totalTimeChanged, this, [this]() {
         f_time->setMax(this->reader->totalTime());
@@ -117,7 +122,7 @@ void TelemetryPlayer::reset()
 void TelemetryPlayer::updateSpeed()
 {
     _speed = f_speed->value().toDouble();
-    if (active()) {
+    if (active() && !seekTimer.isActive()) {
         playTime0 = _time;
         playTime.start();
         next();
@@ -135,27 +140,40 @@ void TelemetryPlayer::updateTime()
         return;
     setTime0 = _time = f_time->value().toULongLong();
     if (active()) {
-        stop();
-        play();
+        // hold the playback while the position is being changed
+        timer.stop();
+        seekTimer.start();
     }
+}
+
+void TelemetryPlayer::seek()
+{
+    if (!active())
+        return;
+    stop();
+    start();
 }
 
 void TelemetryPlayer::play()
 {
     if (active())
         return;
+    if (start())
+        apxMsg() << tr("Replay started");
+}
+
+bool TelemetryPlayer::start()
+{
     if (!reader->totalTime())
-        return;
+        return false;
 
     if (!_stream_file.open(QIODevice::ReadOnly)) {
         apxMsgW() << tr("Cannot open telemetry file %1").arg(_stream_file.fileName());
-        return;
+        return false;
     }
 
     unit->f_select->trigger();
     setActive(true);
-
-    apxMsg() << tr("Replay started");
 
     unit->f_mandala->restoreDefaults();
     _facts_by_index.clear();
@@ -172,6 +190,7 @@ void TelemetryPlayer::play()
     // load nearest meta
     loadLatestMeta(reader->child("mission"), _time);
     loadLatestMeta(reader->child("nodes"), _time);
+    return true;
 }
 
 void TelemetryPlayer::loadLatestMeta(Fact *group, quint64 time)
@@ -197,6 +216,7 @@ void TelemetryPlayer::stop()
     setActive(false);
     emit discardRequests();
     timer.stop();
+    seekTimer.stop();
     _values.clear();
 
     _stream_file.close();
@@ -210,7 +230,7 @@ void TelemetryPlayer::rewind()
     else {
         f_time->setValue(setTime0);
         if (bPlaying)
-            play();
+            start();
     }
 }
 
