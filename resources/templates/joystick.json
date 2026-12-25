@@ -8,12 +8,14 @@
           {
             "id": 1,
             "hyst": 0.2,
-            "scr": "jsw_R($)"
+            "scr": "jsw_R($)",
+            "reset": true
           },
           {
             "id": 2,
             "hyst": 0.2,
-            "scr": "jsw_P($)"
+            "scr": "jsw_P($)",
+            "reset": true
           },
           {
             "id": 3,
@@ -76,17 +78,20 @@
           {
             "id": 1,
             "hyst": 0.2,
-            "scr": "jsw_R($)"
+            "scr": "jsw_R($)",
+            "reset": true
           },
           {
             "id": 2,
             "hyst": 0.2,
-            "scr": "jsw_P($)"
+            "scr": "jsw_P($)",
+            "reset": true
           },
           {
             "id": 3,
             "hyst": 0.2,
-            "scr": "jsw_Y($)"
+            "scr": "jsw_Y($)",
+            "reset": true
           },
           {
             "id": 4,
@@ -153,12 +158,14 @@
           {
             "id": 1,
             "hyst": 0.2,
-            "scr": "jsw_CR($*0.2)"
+            "scr": "jsw_CR($*0.2)",
+            "reset": true
           },
           {
             "id": 2,
             "hyst": 0.2,
-            "scr": "jsw_CP($*0.2)"
+            "scr": "jsw_CP($*0.2)",
+            "reset": true
           },
           {
             "id": 3,
@@ -201,12 +208,14 @@
           {
             "id": 1,
             "hyst": 0.2,
-            "scr": "jsw_R($)"
+            "scr": "jsw_R($)",
+            "reset": true
           },
           {
             "id": 2,
             "hyst": 0.2,
-            "scr": "jsw_P(-$)"
+            "scr": "jsw_P(-$)",
+            "reset": true
           },
           {
             "id": 3,
@@ -227,12 +236,14 @@
           {
             "id": 2,
             "hyst": 0.2,
-            "scr": "jsw_R($)"
+            "scr": "jsw_R($)",
+            "reset": true
           },
           {
             "id": 3,
             "hyst": 0.2,
-            "scr": "jsw_P(-$)"
+            "scr": "jsw_P(-$)",
+            "reset": true
           }
         ]
       }

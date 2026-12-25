@@ -90,6 +90,23 @@ void DatabaseModel::setRecordModelInfo(quint64 id, QJsonObject modelInfo)
     emit dataChanged(index(idx, 0), index(idx, 0), {ValuesRole});
 }
 
+void DatabaseModel::removeRecord(quint64 id)
+{
+    // the database may give the key to another record later
+    _cache.remove(id);
+    _cacheQueue.removeAll(id);
+
+    const auto idx = _recordsList.indexOf(id);
+    if (idx < 0)
+        return;
+
+    beginRemoveRows({}, idx, idx);
+    _recordsList.removeAt(idx);
+    endRemoveRows();
+    emit countChanged(count());
+    emit recordsListChanged();
+}
+
 int DatabaseModel::rowCount(const QModelIndex &parent) const
 {
     Q_UNUSED(parent)

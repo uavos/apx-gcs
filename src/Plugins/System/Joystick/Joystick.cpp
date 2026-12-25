@@ -122,7 +122,13 @@ void Joystick::setConnected(int id)
 void Joystick::setDisconnected()
 {
     instanceID = -1;
+    const bool wasActive = active();
     setActive(false);
+    // axes keep their last commands, except those set to reset
+    if (wasActive) {
+        for (auto f : f_axes->facts())
+            static_cast<JoystickAxis *>(f)->deviceLost();
+    }
     // controls can't be released anymore
     for (auto f : f_buttons->facts())
         f->setActive(false);
@@ -211,6 +217,7 @@ void Joystick::addControls(Fact *axes, Fact *buttons, Fact *hats, int na, int nb
         f->setOption(HighlightActive);
         f->setOption(ModifiedTrack);
         f->f_hyst->setOption(ModifiedTrack);
+        f->f_reset->setOption(ModifiedTrack);
     }
     while (buttons->size() < nb) {
         const int i = buttons->size();
@@ -283,7 +290,10 @@ QJsonObject Joystick::saveControls(Fact *axes, Fact *buttons, Fact *hats)
             v.insert("id", i + 1);
             v.insert("scr", s);
             if (f == axes) {
-                v.insert("hyst", f->child(i)->child(0)->value().toDouble());
+                auto axis = static_cast<JoystickAxis *>(f->child(i));
+                v.insert("hyst", axis->f_hyst->value().toDouble());
+                if (axis->f_reset->value().toBool())
+                    v.insert("reset", true);
             }
             a.append(v);
         }

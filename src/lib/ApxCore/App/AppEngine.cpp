@@ -23,6 +23,7 @@
 #include <App/AppDirs.h>
 #include <App/AppLog.h>
 #include <ApxMisc/FactQml.h>
+#include <ApxMisc/SparklineItem.h>
 #include <Fact/FactListModel.h>
 #include <Fact/FactListModelActions.h>
 
@@ -48,6 +49,8 @@ AppEngine::AppEngine(QObject *parent)
                                                      0,
                                                      "FactListModelActions",
                                                      "Reference only");
+
+    qmlRegisterType<SparklineItem>("APX.Charts", 1, 0, "Sparkline");
 
     qRegisterMetaType<QAbstractItemModel *>("QAbstractItemModel*");
 

@@ -32,8 +32,13 @@ public:
     explicit JoystickAxis(Fact *parent);
 
     Fact *f_hyst;
+    Fact *f_reset;
 
     void update(qreal v);
+
+    // The device is lost: the axis keeps its last command,
+    // or commands zero when the reset option is set.
+    void deviceLost();
 
     void loadConfig(const QJsonObject &config);
     QJsonObject saveConfig();
@@ -41,6 +46,8 @@ public:
 private:
     qreal _value;
     qreal _hyst;
+
+    void apply(qreal v);
 
 private slots:
     void updateDescr();

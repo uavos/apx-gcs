@@ -377,6 +377,12 @@ Traffic::Traffic(Fact *parent)
     connect(&_timer, &QTimer::timeout, this, &Traffic::onTimer);
 
     connect(f_enabled, &Fact::valueChanged, this, &Traffic::onEnabledChanged);
+    // The panel comes to front when switched on by the user only: at startup the value is
+    // read from the settings, and the instruments layout restores the panel selected last
+    connect(f_enabled, &Fact::valueChanged, this, [this]() {
+        if (App::loaded())
+            emit useChanged();
+    });
     connect(f_country, &Fact::valueChanged, this, [this]() {
         clearAirspaces();
         onTimer();
@@ -525,7 +531,6 @@ void Traffic::onEnabledChanged()
 {
     bool v = f_enabled->value().toBool();
     setActive(v);
-    emit useChanged();
     // a blocked airspaces download is retried on restart only: the full list is back
     if (_atcBlocked)
         f_country->setEnumStrings(countries());

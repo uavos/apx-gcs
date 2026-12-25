@@ -215,7 +215,9 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: margins
         anchors.leftMargin: margins
-        anchors.bottomMargin: margins
+        // over the credit strip of the maximized map: the map provider asks to show it in full
+        readonly property real creditsHeight: (mainPlugin && mainPlugin.item && mainPlugin.item.creditsHeight) || 0
+        anchors.bottomMargin: Math.max(margins, creditsHeight + Style.spacing)
         spacing: margins
         anchors.topMargin: taskbar.height+margins
         Item {

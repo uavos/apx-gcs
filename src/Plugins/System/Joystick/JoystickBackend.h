@@ -35,24 +35,21 @@ struct JoystickDeviceInfo
 };
 
 // Axis motion filter.
-// Ported from SDL2 2.30.8: SDL_PrivateJoystickAxis (src/joystick/SDL_joystick.c).
-// Nothing is reported until there is a real activity on the axis,
-// then the initial position is reported first.
+// Based on SDL2 2.30.8: SDL_PrivateJoystickAxis (src/joystick/SDL_joystick.c).
+// Nothing is reported until there is a real activity on the axis.
+// Unlike SDL, the position known when the device is connected is never
+// reported, it is only the reference to detect the activity.
 struct JoystickAxisFilter
 {
     bool has_initial_value{false};
     bool has_second_value{false};
-    bool sent_initial_value{false};
+    bool has_activity{false};
     int initial_value{0};
     int value{0};
 
     // v is in device independent units (AxisMin..AxisMax),
     // values to report are appended to out
     void update(int v, QVarLengthArray<int, 2> &out);
-
-    // Return to the rest (initial) position, when the device is lost.
-    // Nothing is reported for an axis which has never been reported.
-    void recenter(QVarLengthArray<int, 2> &out);
 };
 
 // Platform access to joysticks.
@@ -117,8 +114,9 @@ public:
 
 signals:
     void deviceAdded(JoystickDeviceInfo info);
-    // A lost device: its controls are reported as returned to the rest
-    // position and released first (SDL_PrivateJoystickForceRecentering).
+    // A lost device: its buttons are reported as released and hats as centered
+    // first. Axes are not reported: they keep the last values, so the commands
+    // hold when the device is reconnected by a fault of the USB link.
     // error is the reason reported by the system, when it is known
     void deviceRemoved(int id, QString error);
 

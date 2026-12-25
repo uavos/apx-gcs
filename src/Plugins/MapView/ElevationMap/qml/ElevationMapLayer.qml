@@ -80,15 +80,23 @@ AppPlugin {
                     target: aglItem
                     property: "coordinate"
                 }
-                anchorPoint.x: aglText.width + iconHalf + Style.spacing
-                anchorPoint.y: aglText.height / 2
-                sourceItem: Text {
-                    id: aglText
-                    text: "AGL" + Math.round(aglItem.agl)
-                    font: apx.font_narrow(Style.fontSize * 0.8)
-                    color: "#fff"
-                    style: Text.Outline
-                    styleColor: "#000"
+                anchorPoint.x: aglLabel.width + iconHalf + Style.spacing
+                anchorPoint.y: aglLabel.height / 2
+                // a dark plate under the text: an outline alone is lost on satellite images
+                sourceItem: Rectangle {
+                    id: aglLabel
+                    color: "#b0000000"
+                    radius: 3
+                    implicitWidth: aglText.implicitWidth + Style.spacing * 2
+                    implicitHeight: aglText.implicitHeight + 2
+                    Text {
+                        id: aglText
+                        anchors.centerIn: parent
+                        text: "AGL " + Math.round(aglItem.agl)
+                        // not smaller than 18 px: on a screen without pixel scaling it is hard to read
+                        font: apx.font_narrow(Math.max(Style.fontSize * 1.2, 18))
+                        color: "#fff"
+                    }
                 }
             }
         }
