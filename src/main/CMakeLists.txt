@@ -24,11 +24,20 @@ if(ANDROID)
     set_target_properties(${target} PROPERTIES
         QT_ANDROID_PACKAGE_SOURCE_DIR "${android_package_dir}"
     )
+    # Android takes a package as an update by its version code, which must grow with the
+    # version: 11.2.34 is 11002034
+    math(
+        EXPR
+        android_version_code
+        "${PROJECT_VERSION_MAJOR} * 1000000 + ${PROJECT_VERSION_MINOR} * 1000 + ${PROJECT_VERSION_PATCH}"
+    )
+
     set_target_properties(
         ${target}
         PROPERTIES QT_ANDROID_PACKAGE_NAME "com.uavos.apx.gcs"
                    QT_ANDROID_APP_NAME "APX Ground Control"
                    QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
+                   QT_ANDROID_VERSION_CODE "${android_version_code}"
                    # plugins keep their QML in own sources: scan them too, so that
                    # the QML modules they import get into the APK
                    QT_QML_ROOT_PATH "${CMAKE_SOURCE_DIR}/src"
@@ -120,17 +129,7 @@ elseif(WIN32)
 endif()
 
 if(ANDROID)
-    # OpenSSL is not a part of Qt for Android: https://github.com/KDAB/android_openssl
-    set(APX_ANDROID_OPENSSL_DIR "" CACHE PATH "Path to the android_openssl repository")
-
-    if(APX_ANDROID_OPENSSL_DIR)
-        set(openssl_dir "${APX_ANDROID_OPENSSL_DIR}/ssl_3/${ANDROID_ABI}")
-        set_property(TARGET ${target} APPEND PROPERTY
-            QT_ANDROID_EXTRA_LIBS
-            "${openssl_dir}/libcrypto_3.so"
-            "${openssl_dir}/libssl_3.so"
-        )
-    else()
-        message(WARNING "APX_ANDROID_OPENSSL_DIR is not set: the package gets no TLS support")
-    endif()
+    # OpenSSL is not a part of Qt for Android
+    include(apx_gcs_android_openssl)
+    apx_android_openssl(${target})
 endif()

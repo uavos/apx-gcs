@@ -33,6 +33,18 @@ AppBase::AppBase(int &argc, char **argv, const QString &name)
 {
     _instance = this;
 
+#ifdef Q_OS_ANDROID
+    // Qt sets TMPDIR from Java as the application starts. Where an ARM build runs through
+    // a binary translator (x86 emulators, Chromebooks) the C library of the application
+    // has an environment of its own and does not get it: the temporary directory is then
+    // /tmp, which an application can not write to. The cache directory is what Qt sets.
+    if (qEnvironmentVariableIsEmpty("TMPDIR")) {
+        const QString path = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+        if (!path.isEmpty())
+            qputenv("TMPDIR", path.toUtf8());
+    }
+#endif
+
     setObjectName("application");
 
     QCoreApplication::setOrganizationName("uavos");
