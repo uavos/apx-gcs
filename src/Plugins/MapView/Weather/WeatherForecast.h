@@ -100,3 +100,42 @@ bool parseForecast(const QByteArray &json,
 
 // forecast at the point: distance weighted of the two nearest nodes
 WeatherSample sampleNodes(const QList<ForecastNode> &nodes, const QGeoCoordinate &c, double altMsl, qint64 epoch);
+
+// what falls, by the WMO weather code; rain when the code is not of a precipitation
+enum PrecipKind { PrecipRain, PrecipSnow, PrecipSleet, PrecipThunderstorm };
+int precipKind(int code);
+
+// Hourly precipitation at the surface on a grid of places around the route: the map overlay
+struct RainGrid
+{
+    int cols{0}, rows{0}; // places, the rows go from the south
+    double west{0}, east{0}, south{0}, north{0};
+    QList<qint64> hours;         // epoch seconds (UTC) of the hourly values
+    QList<QList<double>> values; // [place][hour], mm/h; place = row * cols + col
+    QList<QList<double>> codes;  // [place][hour], WMO weather code
+
+    // the places of the area, no values yet
+    static RainGrid area(double west, double east, double south, double north, int cols, int rows);
+
+    bool valid() const { return cols > 1 && rows > 1 && !hours.isEmpty() && values.size() == cols * rows; }
+    QList<QGeoCoordinate> places() const;
+    bool covers(double w, double e, double s, double n) const;
+    // between the places and the hours, NaN out of the area
+    double at(double lat, double lon, qint64 epoch) const;
+    // PrecipKind of the wettest of the places around
+    int kindAt(double lat, double lon, qint64 epoch) const;
+
+    // The picture of the area at the time for a map item, size x size values:
+    //   values         mm/h, rows from the north, even in the Mercator projection
+    //   latitude, longitude   centre of the picture on the map
+    //   width, height  of the picture, parts of the world map side
+    //   kinds          PrecipKind of the values
+    //   max, maxKind   the strongest value and what it is
+    QVariantMap picture(qint64 epoch, int size) const;
+};
+
+// hourly variables of the precipitation request
+QStringList rainVariables();
+
+// values of the grid from the reply to the request for its places; the reason on a failure
+bool parseRain(const QByteArray &json, RainGrid *grid, QString *error);

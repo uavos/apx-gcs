@@ -329,3 +329,200 @@ WeatherSample sampleNodes(const QList<ForecastNode> &nodes, const QGeoCoordinate
     const auto s2 = nodes.at(i2).sampleAt(epoch, altMsl);
     return WeatherSample::mix(s1, s2, d1 / (d1 + d2));
 }
+
+// RainGrid
+
+int precipKind(int code)
+{
+    if ((code >= 71 && code <= 77) || code == 85 || code == 86)
+        return PrecipSnow;
+    if (code == 56 || code == 57 || code == 66 || code == 67)
+        return PrecipSleet; // freezing drizzle and rain
+    if (code >= 95)
+        return PrecipThunderstorm;
+    return PrecipRain;
+}
+
+// Mercator ordinate of the latitude, part of the world map side from the north
+static double mercatorY(double lat)
+{
+    const double r = qDegreesToRadians(qBound(-85.0, lat, 85.0));
+    return (1.0 - std::log(std::tan(r) + 1.0 / std::cos(r)) / M_PI) / 2.0;
+}
+static double mercatorLat(double y)
+{
+    return qRadiansToDegrees(std::atan(std::sinh(M_PI * (1.0 - 2.0 * y))));
+}
+
+RainGrid RainGrid::area(double west, double east, double south, double north, int cols, int rows)
+{
+    RainGrid g;
+    g.west = west;
+    g.east = east;
+    g.south = south;
+    g.north = north;
+    g.cols = cols;
+    g.rows = rows;
+    return g;
+}
+
+QList<QGeoCoordinate> RainGrid::places() const
+{
+    QList<QGeoCoordinate> list;
+    if (cols < 2 || rows < 2)
+        return list;
+    for (int r = 0; r < rows; ++r) {
+        for (int c = 0; c < cols; ++c)
+            list.append(QGeoCoordinate(south + (north - south) * r / (rows - 1), west + (east - west) * c / (cols - 1)));
+    }
+    return list;
+}
+
+bool RainGrid::covers(double w, double e, double s, double n) const
+{
+    return valid() && w >= west && e <= east && s >= south && n <= north;
+}
+
+double RainGrid::at(double lat, double lon, qint64 epoch) const
+{
+    if (!valid() || lat < south || lat > north || lon < west || lon > east)
+        return qQNaN();
+    const double fc = (lon - west) / (east - west) * (cols - 1);
+    const double fr = (lat - south) / (north - south) * (rows - 1);
+    const int c0 = qBound(0, int(fc), cols - 2);
+    const int r0 = qBound(0, int(fr), rows - 2);
+    const double kc = fc - c0, kr = fr - r0;
+
+    const int last = int(hours.size()) - 1;
+    const double pos = qBound(0.0, double(epoch - hours.first()) / 3600.0, double(last));
+    const int h0 = qMin(int(pos), qMax(0, last - 1));
+    const int h1 = qMin(h0 + 1, last);
+    const double kh = pos - h0;
+
+    // a place with no value does not take part
+    double sum = 0, weight = 0;
+    auto add = [&](int r, int c, double k) {
+        const auto &v = values.at(r * cols + c);
+        if (h1 >= v.size())
+            return;
+        const double a = v.at(h0), b = v.at(h1);
+        const double x = qIsNaN(a) ? b : qIsNaN(b) ? a : a + (b - a) * kh;
+        if (qIsNaN(x))
+            return;
+        sum += x * k;
+        weight += k;
+    };
+    add(r0, c0, (1 - kr) * (1 - kc));
+    add(r0, c0 + 1, (1 - kr) * kc);
+    add(r0 + 1, c0, kr * (1 - kc));
+    add(r0 + 1, c0 + 1, kr * kc);
+    return weight > 0 ? sum / weight : qQNaN();
+}
+
+int RainGrid::kindAt(double lat, double lon, qint64 epoch) const
+{
+    if (!valid() || codes.size() != values.size())
+        return PrecipRain;
+    const int c0 = qBound(0, int((lon - west) / (east - west) * (cols - 1)), cols - 2);
+    const int r0 = qBound(0, int((lat - south) / (north - south) * (rows - 1)), rows - 2);
+    const int h = qBound(0, qRound(double(epoch - hours.first()) / 3600.0), int(hours.size()) - 1);
+    double best = -1;
+    int code = -1;
+    for (int place : {r0 * cols + c0, r0 * cols + c0 + 1, (r0 + 1) * cols + c0, (r0 + 1) * cols + c0 + 1}) {
+        const auto &v = values.at(place);
+        const auto &k = codes.at(place);
+        if (h >= v.size() || h >= k.size() || qIsNaN(v.at(h)) || qIsNaN(k.at(h)))
+            continue;
+        if (v.at(h) > best) {
+            best = v.at(h);
+            code = int(k.at(h));
+        }
+    }
+    return precipKind(code);
+}
+
+QVariantMap RainGrid::picture(qint64 epoch, int size) const
+{
+    QVariantMap m;
+    if (!valid() || size < 2)
+        return m;
+    const double yn = mercatorY(north), ys = mercatorY(south);
+    QList<double> list;
+    QList<int> kinds;
+    list.reserve(size * size);
+    kinds.reserve(size * size);
+    double max = 0;
+    int maxKind = PrecipRain;
+    for (int r = 0; r < size; ++r) {
+        // centres of the picture cells
+        const double lat = mercatorLat(yn + (ys - yn) * (r + 0.5) / size);
+        for (int c = 0; c < size; ++c) {
+            const double lon = west + (east - west) * (c + 0.5) / size;
+            const double v = at(lat, lon, epoch);
+            const int kind = kindAt(lat, lon, epoch);
+            list.append(v);
+            kinds.append(kind);
+            if (v > max) {
+                max = v;
+                maxKind = kind;
+            }
+        }
+    }
+    m["size"] = size;
+    m["values"] = QVariant::fromValue(list);
+    m["kinds"] = QVariant::fromValue(kinds);
+    m["maxKind"] = maxKind;
+    m["latitude"] = mercatorLat((yn + ys) / 2);
+    m["longitude"] = (west + east) / 2;
+    m["width"] = (east - west) / 360.0;
+    m["height"] = ys - yn;
+    m["max"] = max;
+    return m;
+}
+
+QStringList rainVariables()
+{
+    return {"precipitation", "weather_code"};
+}
+
+bool parseRain(const QByteArray &json, RainGrid *grid, QString *error)
+{
+    auto doc = QJsonDocument::fromJson(json);
+    QJsonArray results;
+    if (doc.isArray())
+        results = doc.array();
+    else
+        results.append(doc.object());
+
+    if (results.size() == 1 && results.at(0).toObject().contains("error")) {
+        *error = results.at(0).toObject().value("reason").toString();
+        return false;
+    }
+    if (results.size() != grid->cols * grid->rows) {
+        *error = "incomplete reply";
+        return false;
+    }
+    QList<qint64> hours;
+    QList<QList<double>> values, codes;
+    for (const auto &rv : results) {
+        auto hourly = rv.toObject().value("hourly").toObject();
+        auto times = hourly.value("time").toArray();
+        if (hours.isEmpty()) {
+            for (const auto &t : times) {
+                auto dt = QDateTime::fromString(t.toString(), Qt::ISODate);
+                dt.setTimeZone(QTimeZone::utc());
+                hours.append(dt.toSecsSinceEpoch());
+            }
+        }
+        values.append(jsonDoubles(hourly, "precipitation", int(hours.size())));
+        codes.append(jsonDoubles(hourly, "weather_code", int(hours.size())));
+    }
+    if (hours.isEmpty()) {
+        *error = "empty reply";
+        return false;
+    }
+    grid->hours = hours;
+    grid->values = values;
+    grid->codes = codes;
+    return true;
+}
