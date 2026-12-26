@@ -29,6 +29,7 @@ Fact {
 
     property var values //from config
     property string sourceFile
+    property bool tiles: false // show the options of tiles in numbers
 
     signal selected(var num)
 
@@ -49,6 +50,7 @@ Fact {
         title: qsTr("Add new item")
         icon: "plus-circle"
         newItem: true
+        tiles: setFact.tiles
         onAddTriggered: createNumber(save())
     }
 
@@ -89,7 +91,7 @@ Fact {
     {
         if(!number.bind)return
         if(number.bind==="")return
-        var c=createFact(setValues, "NumbersMenuNumber.qml", {"data": number})
+        var c=createFact(setValues, "NumbersMenuNumber.qml", {"data": number, "tiles": tiles})
         c.titleChanged.connect(updateDescr)
         c.removeTriggered.connect(updateDescr)
     }
@@ -105,7 +107,7 @@ Fact {
     }
 
     Fact {
-        flags: (Fact.Action | Fact.Remove | Fact.CloseOnTrigger)
+        flags: (Fact.Action | Fact.Remove | Fact.BackOnTrigger)
         title: qsTr("Remove set")
         icon: "delete"
         onTriggered: {

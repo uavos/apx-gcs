@@ -44,10 +44,14 @@ void AppPrefs::saveFile(const QString &name, const QString &v)
         apxMsgW() << file.errorString();
         return;
     }
-    if (file.write(v.toUtf8().data()) != v.size()) {
+    // listeners reload the file: tell them only when all of it is on the disk
+    const QByteArray data = v.toUtf8();
+    if (file.write(data) != data.size() || !file.flush()) {
         apxMsgW() << file.errorString();
+        return;
     }
     file.close();
+    emit fileChanged(name);
 }
 QString AppPrefs::loadFile(const QString &name, const QString &defaultValue)
 {
@@ -72,7 +76,12 @@ QStringList AppPrefs::files(const QString &nameFilter) const
 bool AppPrefs::removeFile(const QString &name)
 {
     QFile file(AppDirs::prefs().absoluteFilePath(name));
-    return !file.exists() || file.remove();
+    if (!file.exists())
+        return true;
+    if (!file.remove())
+        return false;
+    emit fileChanged(name);
+    return true;
 }
 
 void AppPrefs::saveValue(const QString &name, const QVariant &v, const QString &path)

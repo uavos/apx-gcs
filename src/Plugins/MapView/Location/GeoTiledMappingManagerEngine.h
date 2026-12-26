@@ -42,4 +42,7 @@ public:
                                  QString *errorString);
     ~GeoTiledMappingManagerEngine();
     QGeoMap *createMap();
+
+private:
+    void updateMapTypes();
 };

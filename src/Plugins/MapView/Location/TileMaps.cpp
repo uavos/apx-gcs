@@ -1,0 +1,255 @@
+/*
+ * APX Autopilot project <http://docs.uavos.com>
+ *
+ * Copyright (c) 2003-2020, Aliaksei Stratsilatau <sa@uavos.com>
+ * All rights reserved
+ *
+ * This file is part of APX Ground Control.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+#include "TileMaps.h"
+
+// Addresses and credits are each provider's own, as read for GCX (plugins/map/tiles):
+// - EOX: Sentinel-2 cloudless of 2016, CC BY 4.0, no key; the later years are CC BY-NC-SA
+// - Esri: its servers for applications, with a key of the user's. The public addresses that
+//   ask no key are licensed to holders of an ArcGIS subscription: never asked
+// - Google: Map Tiles API with a key of the user's
+//
+// The first map is the one drawn where nothing else is chosen: it must ask no key.
+//
+// The tiles the user looked at are kept on disk for every map and shown from there after.
+// Nothing is downloaded ahead of what is looked at.
+
+static QList<TileMap> maps()
+{
+    // row before column
+    const auto eox = [](const char *layer, const char *format = "jpg") {
+        return QString("https://tiles.maps.eox.at/wmts/1.0.0/%1_3857/default/g/{z}/{y}/{x}.%2").arg(layer, format);
+    };
+    const QString eoxMaps = QStringLiteral("<a href=\"https://maps.eox.at\">EOX::Maps</a>");
+    const QString eoxImagery = QStringLiteral(
+        "<a href=\"https://cloudless.eox.at\">EOxCloudless</a> by EOX IT Services GmbH"
+        " (Contains modified Copernicus Sentinel data 2016)");
+    const QString osm = QStringLiteral(
+        "Data © <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors");
+    const QString eoxOthers = QStringLiteral(" and <a href=\"https://maps.eox.at/#data\">others</a>");
+    const QString eoxRendering = QStringLiteral(", Rendering © <a href=\"https://eox.at\">EOX</a>");
+    const QString mapServer = QStringLiteral(
+        " and <a href=\"https://github.com/mapserver/basemaps\">MapServer</a>");
+    const QString nasa = QStringLiteral("© <a href=\"https://www.nasa.gov\">NASA</a>");
+    const int eoxZoom = 14; // the imagery's own, 10 m a pixel, and the last of the names
+    const QString esri = QStringLiteral("Powered by <a href=\"https://www.esri.com/\">Esri</a> — ");
+    const QString esriNames = QStringLiteral(
+        "TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, GIS User Community");
+    const QString esriImagery = QStringLiteral("Vantor, Earthstar Geographics");
+    // the copyright of the data in view is added, see TileLoader::mapAttribution
+    const QString google = QStringLiteral("Google Maps");
+    return {
+        {"eox",
+         "hybrid",
+         "Sentinel-2 cloudless 2016 with roads and places",
+         TileMap::Address,
+         eox("s2cloudless"),
+         {eox("streets", "png"), eox("overlay_bright", "png")},
+         eoxMaps + ": " + eoxImagery + ", " + osm + eoxRendering + mapServer,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "satellite",
+         "Sentinel-2 cloudless 2016",
+         TileMap::Address,
+         eox("s2cloudless"),
+         {},
+         eoxMaps + ": " + eoxImagery,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "street",
+         "OpenStreetMap by EOX",
+         TileMap::Address,
+         eox("osm"),
+         {},
+         eoxMaps + ": " + osm + eoxRendering + mapServer,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "terrain",
+         "Terrain by EOX",
+         TileMap::Address,
+         eox("terrain"),
+         {eox("overlay_bright", "png")},
+         eoxMaps + ": " + osm + eoxOthers + eoxRendering + mapServer,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "light",
+         "Terrain Light by EOX",
+         TileMap::Address,
+         eox("terrain-light"),
+         {eox("overlay", "png")},
+         eoxMaps + ": " + osm + eoxOthers + eoxRendering + mapServer,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "bluemarble",
+         "Blue Marble by NASA",
+         TileMap::Address,
+         eox("bluemarble"),
+         {},
+         eoxMaps + ": " + nasa,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         false},
+        {"eox",
+         "blackmarble",
+         "Black Marble by NASA, lights at night",
+         TileMap::Address,
+         eox("blackmarble"),
+         {},
+         eoxMaps + ": " + nasa,
+         eoxZoom,
+         TileKeep::Cache,
+         {},
+         true},
+        {"esri",
+         "hybrid",
+         "Esri World Imagery with labels",
+         TileMap::Esri,
+         "World_Imagery",
+         {"arcgis/imagery/labels"},
+         esri + esriNames + ", " + esriImagery,
+         20,
+         TileKeep::Cache,
+         "esri",
+         false},
+        {"esri",
+         "satellite",
+         "Esri World Imagery",
+         TileMap::Esri,
+         "World_Imagery",
+         {},
+         esri + esriImagery + ", GIS User Community",
+         20,
+         TileKeep::Cache,
+         "esri",
+         false},
+        {"esri",
+         "street",
+         "Esri Streets",
+         TileMap::Esri,
+         "arcgis/streets",
+         {},
+         esri + esriNames,
+         22,
+         TileKeep::Cache,
+         "esri",
+         false},
+        {"esri",
+         "dark",
+         "Esri Dark Gray",
+         TileMap::Esri,
+         "arcgis/dark-gray",
+         {},
+         esri + esriNames,
+         22,
+         TileKeep::Cache,
+         "esri",
+         true},
+        {"google",
+         "hybrid",
+         "Google Satellite with roads and places",
+         TileMap::Google,
+         "satellite",
+         {"layerRoadmap"},
+         google,
+         22,
+         TileKeep::Cache,
+         "google",
+         false},
+        {"google", "satellite", "Google Satellite", TileMap::Google, "satellite", {}, google, 22, TileKeep::Cache, "google", false},
+        {"google", "roadmap", "Google Roadmap", TileMap::Google, "roadmap", {}, google, 22, TileKeep::Cache, "google", false},
+        {"google",
+         "terrain",
+         "Google Terrain",
+         TileMap::Google,
+         "terrain",
+         {"layerRoadmap"},
+         google,
+         22,
+         TileKeep::Cache,
+         "google",
+         false},
+    };
+}
+
+const QList<TileMap> &TileMaps::all()
+{
+    static const QList<TileMap> list = maps();
+    return list;
+}
+
+const QList<TileKey> &TileMaps::keys()
+{
+    static const QList<TileKey> list = {
+        {"esri",
+         "Esri API key",
+         "ArcGIS Location Platform key with the Basemaps privileges, Static basemap tiles among them, "
+         "from location.arcgis.com"},
+        {"google",
+         "Google API key",
+         "Google Maps Platform key with the Map Tiles API enabled, from console.cloud.google.com"},
+    };
+    return list;
+}
+
+QStringList TileMaps::providers(const QList<TileMap> &maps)
+{
+    QStringList st;
+    for (const auto &map : maps) {
+        if (!map.hidden && !st.contains(map.provider))
+            st.append(map.provider);
+    }
+    return st;
+}
+
+QStringList TileMaps::types(const QList<TileMap> &maps, const QString &provider)
+{
+    QStringList st;
+    for (const auto &map : maps) {
+        if (!map.hidden && map.provider == provider)
+            st.append(map.type);
+    }
+    return st;
+}
+
+int TileMaps::find(const QList<TileMap> &maps, const QString &provider, const QString &type)
+{
+    for (int i = 0; i < maps.size(); ++i) {
+        if (!maps.at(i).hidden && maps.at(i).provider == provider && maps.at(i).type == type)
+            return i;
+    }
+    return -1;
+}

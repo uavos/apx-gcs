@@ -27,6 +27,8 @@ Fact {
     id: setsFact
     property var defaults
     property string settingsName
+    // opened from a panel of tiles: numbers show the options of tiles
+    property bool tiles: false
     property bool destroyOnClose: true
     property var loadedFiles: []
     // active set indexes of all panels from the old combined numbers.json
@@ -131,6 +133,7 @@ Fact {
         //create facts
         for(i in sets){
             var opts=sets[i]
+            opts.tiles=tiles
             var c=createFact(setsFact, "NumbersMenuSet.qml", opts)
             c.selected.connect(select)
             c.selected.connect(saveSettings)
@@ -224,6 +227,7 @@ Fact {
             var set={}
             set.title="#"+(setsFact.size+1)
             set.values=[]
+            set.tiles=tiles
             var c=createFact(setsFact, "NumbersMenuSet.qml", set)
             c.selected.connect(select)
             c.selected.connect(saveSettings)

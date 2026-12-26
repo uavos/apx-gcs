@@ -179,9 +179,15 @@ Item {
         anchors.margins: margins
         FleetListView {
             id: fleet
+            visible: apx.fleet.visible
             Layout.alignment: Qt.AlignTop | Qt.AlignLeft
             Layout.fillWidth: true
             Layout.fillHeight: true
+        }
+        Item {
+            // keep the task bar at the right edge while the fleet list is hidden
+            visible: !fleet.visible
+            Layout.fillWidth: true
         }
         TaskBar {
             id: taskbar
@@ -209,7 +215,9 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: margins
         anchors.leftMargin: margins
-        anchors.bottomMargin: margins
+        // over the credit strip of the maximized map: the map provider asks to show it in full
+        readonly property real creditsHeight: (mainPlugin && mainPlugin.item && mainPlugin.item.creditsHeight) || 0
+        anchors.bottomMargin: Math.max(margins, creditsHeight + Style.spacing)
         spacing: margins
         anchors.topMargin: taskbar.height+margins
         Item {

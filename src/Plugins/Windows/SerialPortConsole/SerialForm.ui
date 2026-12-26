@@ -105,6 +105,16 @@
       </widget>
      </item>
      <item>
+      <widget class="QCheckBox" name="cbRaw">
+       <property name="toolTip">
+        <string>Record received bytes as is, without timestamps and formatting</string>
+       </property>
+       <property name="text">
+        <string>Raw</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QLineEdit" name="eForward">
        <property name="toolTip">
         <string>Device to forward data</string>

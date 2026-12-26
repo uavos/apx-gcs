@@ -39,6 +39,16 @@ JoystickAxis::JoystickAxis(Fact *parent)
     f_hyst->setMax(0.8);
     connect(f_hyst, &Fact::valueChanged, this, [this]() { _hyst = f_hyst->value().toDouble(); });
     connect(f_hyst, &Fact::valueChanged, this, &JoystickAxis::updateDescr);
+
+    f_reset = new Fact(this,
+                       "reset",
+                       tr("Reset on disconnect"),
+                       tr("Command zero when the joystick is lost, otherwise keep the last value"),
+                       Bool);
+    connect(f_reset, &Fact::valueChanged, this, &JoystickAxis::updateDescr);
+
+    // the script with the reset option next to it
+    setOpt("editor", "qrc:/" PLUGIN_NAME "/EditorAxis.qml");
 }
 
 void JoystickAxis::updateDescr()
@@ -46,6 +56,8 @@ void JoystickAxis::updateDescr()
     QStringList st;
     if (f_hyst->value().toDouble() != 0.0)
         st << QString("%1: %2").arg(f_hyst->name()).arg(f_hyst->text());
+    if (f_reset->value().toBool())
+        st << f_reset->name();
     if (_value != 0.0)
         st << QString("value: %1").arg(QString::number(_value, 'f', 2));
     setDescr(st.join(' '));
@@ -61,6 +73,17 @@ void JoystickAxis::update(qreal v)
     else
         v = (v + _hyst) / (1.0 - _hyst);
 
+    apply(v);
+}
+
+void JoystickAxis::deviceLost()
+{
+    if (f_reset->value().toBool())
+        apply(0.0);
+}
+
+void JoystickAxis::apply(qreal v)
+{
     if (_value == v)
         return;
 
@@ -79,6 +102,7 @@ void JoystickAxis::loadConfig(const QJsonObject &config)
 {
     setValue(config["scr"].toString());
     f_hyst->setValue(config["hyst"].toDouble());
+    f_reset->setValue(config["reset"].toBool());
 }
 QJsonObject JoystickAxis::saveConfig()
 {
@@ -86,5 +110,7 @@ QJsonObject JoystickAxis::saveConfig()
     v.insert("id", num() + 1);
     v.insert("scr", text().simplified());
     v.insert("hyst", f_hyst->value().toDouble());
+    if (f_reset->value().toBool())
+        v.insert("reset", true);
     return v;
 }

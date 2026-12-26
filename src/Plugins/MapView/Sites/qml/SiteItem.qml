@@ -40,7 +40,7 @@ MapObject {
     opacity: ui.effects?((hover||selected)?1:0.7):1
 
     onTriggered: {
-        sitesPlugin.editor.trigger() //({"pos":Qt.point(0,ui.window.height)})
+        if(sitesPlugin.editor) sitesPlugin.editor.trigger() //({"pos":Qt.point(0,ui.window.height)})
     }
 
     //dragging support
