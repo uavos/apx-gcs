@@ -23,7 +23,7 @@ import QtQuick
 
 import Apx.Application
 
-// Map layer: wind and weather points along the mission route (see WeatherMapItems.qml)
+// Map layer: the wind arrows and the precipitation picture (see WeatherMapItems.qml)
 AppPlugin {
     id: plugin
     sourceComponent: Component { WeatherMapItems { } }

@@ -25,6 +25,8 @@ import QtPositioning
 
 import Apx.Common
 
+import "WeatherStyle.js" as WS
+
 MapItemGroup {
     id: group
 
@@ -34,19 +36,43 @@ MapItemGroup {
     z: 40
     visible: weather.active
 
-    // route points: wind arrows with the info panel on hover.
+    // Wind layer: arrows along the route with the card on hover.
     // The model thins the points out by the stride: every 2nd, 4th... point when zoomed out
     MapItemView {
         id: pointsView
-        model: weather.points
+        model: weather.shownLayer === WS.Wind ? weather.points : null
         incubateDelegates: false // all the items in one go, no half-built items on the map
         delegate: WeatherItem { }
+    }
+
+    // Precipitation layer: the picture over the map
+    WeatherRain {
+        picture: weather.rain
+        visible: weather.active && has
+    }
+
+    // Cloud and temperature layers: the place of the route pointed on the chart
+    MapQuickItem {
+        coordinate: weather.cursor
+        visible: weather.active && weather.cursor.isValid
+        anchorPoint.x: ring.width/2
+        anchorPoint.y: ring.height/2
+        z: 90
+        sourceItem: Rectangle {
+            id: ring
+            width: Style.buttonSize*0.6
+            height: width
+            radius: width/2
+            color: "#4000E5FF"
+            border.color: "#fff"
+            border.width: 2
+        }
     }
 
     Binding {
         target: weather
         property: "stride"
-        value: Math.max(1, Math.pow(2, Math.floor(15 - map.zoomLevel)))
+        value: Math.max(1, Math.pow(2, Math.floor(15.6 - map.zoomLevel)))
     }
 
     Component.onCompleted: {
