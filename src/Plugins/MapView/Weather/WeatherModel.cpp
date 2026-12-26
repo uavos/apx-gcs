@@ -42,7 +42,31 @@ QHash<int, QByteArray> WeatherModel::roleNames() const
         {AltAglRole, "altAgl"},
         {WindSpeedRole, "windSpeed"},
         {WindDirRole, "windDir"},
-        {TimeRole, "time"},
+        {TempRole, "temp"},
+        {CloudRole, "cloud"},
+        {CloudTotalRole, "cloudTotal"},
+        {CloudBaseRole, "cloudBase"},
+        {PrecipRole, "precip"},
+        {PrecipProbRole, "precipProb"},
+        {GustsRole, "gusts"},
+        {FreezingRole, "freezing"},
+        {CodeRole, "code"},
+        {IcingRole, "icing"},
+        {AboveBaseRole, "aboveBase"},
+        {TasRole, "tas"},
+        {GsRole, "gs"},
+        {HeadingRole, "heading"},
+        {WcaRole, "wca"},
+        {HeadwindRole, "headwind"},
+        {CrosswindRole, "crosswind"},
+        {EtaRole, "eta"},
+        {EtaMsRole, "etaMs"},
+        {UnflyableRole, "unflyable"},
+        {LegDistRole, "legDist"},
+        {LegTimeRole, "legTime"},
+        {LegStillRole, "legStill"},
+        {LegHeadwindRole, "legHeadwind"},
+        {LegCrosswindRole, "legCrosswind"},
     };
 }
 
@@ -70,8 +94,56 @@ QVariant WeatherModel::data(const QModelIndex &index, int role) const
         return p.windSpeed;
     case WindDirRole:
         return p.windDir;
-    case TimeRole:
-        return p.time;
+    case TempRole:
+        return p.temp;
+    case CloudRole:
+        return p.cloud;
+    case CloudTotalRole:
+        return p.cloudTotal;
+    case CloudBaseRole:
+        return p.cloudBase;
+    case PrecipRole:
+        return p.precip;
+    case PrecipProbRole:
+        return p.precipProb;
+    case GustsRole:
+        return p.gusts;
+    case FreezingRole:
+        return p.freezing;
+    case CodeRole:
+        return p.code;
+    case IcingRole:
+        return p.icing;
+    case AboveBaseRole:
+        return p.aboveBase;
+    case TasRole:
+        return p.tas;
+    case GsRole:
+        return p.gs;
+    case HeadingRole:
+        return p.heading;
+    case WcaRole:
+        return p.wca;
+    case HeadwindRole:
+        return p.headwind;
+    case CrosswindRole:
+        return p.crosswind;
+    case EtaRole:
+        return p.eta;
+    case EtaMsRole:
+        return p.etaMs;
+    case UnflyableRole:
+        return p.unflyable;
+    case LegDistRole:
+        return p.legDist;
+    case LegTimeRole:
+        return p.legTime;
+    case LegStillRole:
+        return p.legStill;
+    case LegHeadwindRole:
+        return p.legHeadwind;
+    case LegCrosswindRole:
+        return p.legCrosswind;
     }
     return {};
 }

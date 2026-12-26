@@ -24,19 +24,50 @@
 #include <QtCore>
 #include <QtPositioning>
 
-// one point of the mission route with the wind at its planned altitude
+// one point of the mission route: the forecast at its planned altitude and time of arrival,
+// and the navigation computation with this wind
 struct RoutePoint
 {
     QGeoCoordinate coordinate;
-    int leg{0};          // destination waypoint index (0 based)
+    int leg{0};           // destination waypoint index (0 based)
     bool waypoint{false}; // the point is the waypoint itself
-    double dist{0};      // from the route start, m
-    double track{0};     // course of the route on the point, deg
-    double altMsl{0};    // planned altitude, m MSL
-    double altAgl{0};    // planned altitude above the mission reference (home), m
-    double windSpeed{qQNaN()}; // at the planned altitude, m/s
-    double windDir{qQNaN()};   // wind from, deg
-    QString time;        // forecast hour used (UTC)
+    double dist{0};       // from the route start, m
+    double track{0};      // course of the route on the point, deg
+    double altMsl{0};     // planned altitude, m MSL
+    double altAgl{0};     // planned altitude above the mission reference (home), m
+
+    // forecast, NaN when there is none
+    double windSpeed{qQNaN()};  // at the planned altitude, m/s
+    double windDir{qQNaN()};    // wind from, deg
+    double temp{qQNaN()};       // at the planned altitude, deg C
+    double cloud{qQNaN()};      // cloud cover at the planned altitude, %
+    double cloudTotal{qQNaN()}; // total cloud cover of the sky, %
+    double cloudBase{qQNaN()};  // estimated base of the lowest cloud layer, m MSL (NaN: none below 5 km)
+    double precip{qQNaN()};     // precipitation at the surface, mm/h
+    double precipProb{qQNaN()}; // precipitation probability, %
+    double gusts{qQNaN()};      // wind gusts at the surface, m/s
+    double freezing{qQNaN()};   // height of the 0 deg C level, m MSL
+    int code{-1};               // WMO weather code
+    bool icing{false};          // in cloud at 0...-20 deg C
+    bool aboveBase{false};      // at or above the base of the lowest cloud layer
+
+    // navigation
+    double tas{0};                // true airspeed, m/s
+    double gs{0};                 // ground speed, m/s
+    double heading{0};            // heading to keep the course, deg
+    double wca{0};                // wind correction angle (heading - course), deg
+    double headwind{qQNaN()};     // along the course, m/s, negative is the tailwind
+    double crosswind{qQNaN()};    // across the course, m/s, positive blows from the left
+    double eta{0};                // time of flight from the route start, s
+    qint64 etaMs{0};              // time of arrival, ms since epoch
+    bool unflyable{false};        // the wind is stronger than the airspeed can hold
+
+    // the leg to the waypoint (waypoint points only)
+    double legDist{0};            // m
+    double legTime{0};            // s
+    double legStill{0};           // time of the leg in still air, s
+    double legHeadwind{qQNaN()};  // mean headwind along the leg, m/s
+    double legCrosswind{qQNaN()}; // strongest crosswind on the leg, m/s (unsigned)
 };
 
 class WeatherModel : public QAbstractListModel
@@ -53,7 +84,31 @@ public:
         AltAglRole,
         WindSpeedRole,
         WindDirRole,
-        TimeRole,
+        TempRole,
+        CloudRole,
+        CloudTotalRole,
+        CloudBaseRole,
+        PrecipRole,
+        PrecipProbRole,
+        GustsRole,
+        FreezingRole,
+        CodeRole,
+        IcingRole,
+        AboveBaseRole,
+        TasRole,
+        GsRole,
+        HeadingRole,
+        WcaRole,
+        HeadwindRole,
+        CrosswindRole,
+        EtaRole,
+        EtaMsRole,
+        UnflyableRole,
+        LegDistRole,
+        LegTimeRole,
+        LegStillRole,
+        LegHeadwindRole,
+        LegCrosswindRole,
     };
 
     explicit WeatherModel(QObject *parent = nullptr);

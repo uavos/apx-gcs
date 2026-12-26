@@ -30,72 +30,74 @@
 
 #include <cmath>
 
-static constexpr double route_step_m = 100;      // route points spacing
 static constexpr double forecast_grid_m = 10000; // forecast points spacing along the route
-static constexpr int nodes_max = 60;             // locations per request
+static constexpr int nodes_max = 40;             // locations per request
 static constexpr int rebuild_delay_ms = 500;
-static constexpr int forecast_period_ms = 30 * 60 * 1000;
+static constexpr int compute_delay_ms = 100;
+static constexpr int forecast_period_ms = 60 * 60 * 1000;
 static constexpr int forecast_retry_ms = 60 * 1000;
-static constexpr int forecast_days = 2;
+static constexpr int forecast_days = 3;
+static constexpr int departure_max_h = 36;
+
+static constexpr double airspeed_default = 22; // as the mission planner takes for its times
+static constexpr double precip_warn_mmh = 0.1;
+
+// precipitation over the map: a grid of places over the route area with the margins
+static constexpr int rain_grid = 7;                // places per side
+static constexpr double rain_margin = 0.3;         // part of the route extent
+static constexpr double rain_margin_min_m = 15000; // and at least this much
+static constexpr double rain_keep = 0.3;           // part of the margins a route edit may take
+static constexpr int rain_picture = 56;            // values per side of the picture
 
 // Open-Meteo forecast, several locations per request, no key
 static const char *api_url = "https://api.open-meteo.com/v1/forecast";
-// pressure levels with wind and geopotential height, surface to ~5.5 km
-static const int levels_hpa[] = {1000, 975, 950, 925, 900, 850, 800, 700, 600, 500};
-// near surface winds, height above the model terrain
-static const int levels_agl[] = {10, 80, 120, 180};
-
-// ForecastNode
-
-int ForecastNode::hourIndex(qint64 epoch) const
-{
-    if (hours.isEmpty())
-        return -1;
-    qint64 i = (epoch - hours.first()) / 3600;
-    return int(qBound<qint64>(0, i, hours.size() - 1));
-}
-
-void ForecastNode::windAt(int hour, double altMsl, double *u, double *v) const
-{
-    *u = *v = 0;
-    if (hour < 0 || hour >= profile.size())
-        return;
-    const auto &p = profile.at(hour);
-    if (p.isEmpty())
-        return;
-    if (altMsl <= p.first().h) {
-        *u = p.first().u;
-        *v = p.first().v;
-        return;
-    }
-    for (int i = 1; i < p.size(); ++i) {
-        const auto &a = p.at(i - 1);
-        const auto &b = p.at(i);
-        if (altMsl > b.h)
-            continue;
-        double k = (b.h > a.h) ? (altMsl - a.h) / (b.h - a.h) : 0;
-        *u = a.u + (b.u - a.u) * k;
-        *v = a.v + (b.v - a.v) * k;
-        return;
-    }
-    *u = p.last().u;
-    *v = p.last().v;
-}
 
 // Weather
 
 Weather::Weather(Fact *parent)
-    : Fact(parent, QString(PLUGIN_NAME).toLower(), tr("Weather"), tr("Wind along the route"), Group)
+    : Fact(parent, QString(PLUGIN_NAME).toLower(), tr("Weather"), tr("Weather along the route"), Group)
 {
     setIcon("weather-windy");
 
     f_enabled = new Fact(this,
                          "use",
                          tr("Enabled"),
-                         tr("Request the wind forecast along the mission route"),
+                         tr("Request the weather forecast along the mission route"),
                          Bool | PersistentValue,
                          "power");
     f_enabled->setDefaultValue(false);
+
+    f_layer = new Fact(this,
+                       "layer",
+                       tr("Layer"),
+                       tr("What is shown: wind, clouds, temperature or precipitation"),
+                       Enum | PersistentValue,
+                       "layers");
+    f_layer->setEnumStrings(QMetaEnum::fromType<Layer>());
+    f_layer->setDefaultValue(0);
+
+    f_airspeed = new Fact(this,
+                          "airspeed",
+                          tr("Airspeed"),
+                          tr("Cruise indicated airspeed for the navigation computation"),
+                          Float | PersistentValue,
+                          "speedometer");
+    f_airspeed->setUnits("m/s");
+    f_airspeed->setPrecision(1);
+    f_airspeed->setMin(1);
+    f_airspeed->setMax(200);
+    f_airspeed->setDefaultValue(airspeed_default);
+
+    f_departure = new Fact(this,
+                           "departure",
+                           tr("Departure"),
+                           tr("Start of the flight, hours from now"),
+                           Int,
+                           "clock-outline");
+    f_departure->setUnits("h");
+    f_departure->setMin(0);
+    f_departure->setMax(departure_max_h);
+    f_departure->setDefaultValue(0);
 
     _points = new WeatherModel(this);
 
@@ -103,10 +105,29 @@ Weather::Weather(Fact *parent)
     _rebuildTimer.setInterval(rebuild_delay_ms);
     connect(&_rebuildTimer, &QTimer::timeout, this, &Weather::rebuild);
 
+    _computeTimer.setSingleShot(true);
+    _computeTimer.setInterval(compute_delay_ms);
+    connect(&_computeTimer, &QTimer::timeout, this, [this]() {
+        if (f_enabled->value().toBool())
+            compute();
+    });
+
     _refreshTimer.setInterval(forecast_period_ms);
     connect(&_refreshTimer, &QTimer::timeout, this, &Weather::refresh);
 
     connect(f_enabled, &Fact::valueChanged, this, &Weather::onEnabledChanged);
+    connect(f_layer, &Fact::valueChanged, this, [this]() {
+        setSelected(-1);
+        setCursor({});
+        emit layerChanged();
+        updateRain();
+        updateRainPicture();
+    });
+    connect(f_departure, &Fact::valueChanged, this, [this]() {
+        emit departureChanged();
+        _computeTimer.start();
+    });
+    connect(f_airspeed, &Fact::valueChanged, this, [this]() { _computeTimer.start(); });
 
     connect(Fleet::instance(), &Fleet::currentChanged, this, &Weather::bindUnit);
     connect(App::instance(), &App::loadingFinished, this, [this]() {
@@ -114,7 +135,13 @@ Weather::Weather(Fact *parent)
         onEnabledChanged();
     });
 
-    loadQml("qrc:/" PLUGIN_NAME "/WeatherMapLayer.qml"); // route points on the map
+    loadQml("qrc:/" PLUGIN_NAME "/WeatherMapLayer.qml"); // the wind and the precipitation on the map
+    loadQml("qrc:/" PLUGIN_NAME "/WeatherMapPanel.qml"); // the panel of the layer over the map
+}
+
+int Weather::departureMax() const
+{
+    return departure_max_h;
 }
 
 void Weather::setStatus(const QString &status)
@@ -122,16 +149,29 @@ void Weather::setStatus(const QString &status)
     if (_status == status)
         return;
     _status = status;
-    setDescr(_status.isEmpty() ? tr("Wind along the route") : _status);
+    setDescr(_status.isEmpty() ? tr("Weather along the route") : _status);
     emit statusChanged();
 }
-
 void Weather::setSelected(int row)
 {
     if (_selected == row)
         return;
     _selected = row;
     emit selectedChanged();
+}
+void Weather::setCursor(const QGeoCoordinate &c)
+{
+    if (_cursor == c || (!_cursor.isValid() && !c.isValid()))
+        return;
+    _cursor = c;
+    emit cursorChanged();
+}
+void Weather::setSection(const QVariantMap &section)
+{
+    if (_section.isEmpty() && section.isEmpty())
+        return;
+    _section = section;
+    emit sectionChanged();
 }
 
 int Weather::stride() const
@@ -159,8 +199,11 @@ void Weather::onEnabledChanged()
     }
     _refreshTimer.stop();
     _rebuildTimer.stop();
+    _computeTimer.stop();
     if (_reply)
         _reply->abort();
+    if (_rainReply)
+        _rainReply->abort();
     clear();
     setStatus({});
 }
@@ -168,8 +211,46 @@ void Weather::onEnabledChanged()
 void Weather::clear()
 {
     _legs.clear();
+    clearNavTimes(_wps);
+    _wps.clear();
     _points->reset({});
     setSelected(-1);
+    setCursor({});
+    setSection({});
+    updateRainPicture();
+    if (!_summary.isEmpty()) {
+        _summary.clear();
+        emit summaryChanged();
+    }
+}
+
+// The times of the waypoints with the forecast wind, for the mission planner: it shows
+// the options "navTime" (the leg) and "navTotalTime" (from the route start), s
+void Weather::setNavTimes(const QList<RoutePoint> &points)
+{
+    for (const auto &rp : points) {
+        if (!rp.waypoint || rp.leg < 0 || rp.leg >= _wps.size())
+            continue;
+        auto wp = _wps.at(rp.leg);
+        if (!wp)
+            continue;
+        // both at once: one change of the options
+        auto opts = wp->opts();
+        opts["navTime"] = qRound(rp.legTime);
+        opts["navTotalTime"] = qRound(rp.eta);
+        wp->setOpts(opts);
+    }
+}
+void Weather::clearNavTimes(const QList<QPointer<Waypoint>> &wps)
+{
+    for (const auto &wp : wps) {
+        if (!wp)
+            continue;
+        auto opts = wp->opts();
+        opts.remove("navTime");
+        opts.remove("navTotalTime");
+        wp->setOpts(opts);
+    }
 }
 
 // mission reference altitude (home) of the current unit
@@ -223,10 +304,14 @@ void Weather::scheduleRebuild()
 bool Weather::buildRoute()
 {
     _legs.clear();
+    const auto old = _wps;
+    _wps.clear();
     _refValid = false;
     _refHmsl = 0;
-    if (!_unit || !_unit->f_mission)
+    if (!_unit || !_unit->f_mission) {
+        clearNavTimes(old);
         return false;
+    }
     if (auto ref = refFact()) {
         _refHmsl = ref->value().toDouble();
         _refValid = std::isfinite(_refHmsl) && _refHmsl != 0;
@@ -236,12 +321,18 @@ bool Weather::buildRoute()
         auto wp = qobject_cast<Waypoint *>(wps->child(i));
         if (!wp)
             continue;
-        Leg leg;
+        RouteLeg leg;
         leg.path = wp->geoPath(); // from the previous waypoint (or the start point) to this one
         leg.alt = wp->f_altitude->value().toDouble();
         leg.amsl = wp->f_amsl->value().toBool();
         leg.atrack = wp->f_atrack->value().toBool();
         _legs.append(leg);
+        _wps.append(wp);
+    }
+    // the waypoints of the mission shown before
+    for (const auto &wp : old) {
+        if (wp && !_wps.contains(wp))
+            clearNavTimes({wp});
     }
     return !_legs.isEmpty();
 }
@@ -319,6 +410,7 @@ void Weather::rebuild()
     bool expired = now - _forecastTimeMs > forecast_period_ms;
     if (!_reply && (expired || !nodesCover(nodes)) && now >= _retryMs)
         requestForecast(nodes);
+    updateRain();
     compute();
 }
 
@@ -328,29 +420,23 @@ void Weather::refresh()
         return;
     _forecastTimeMs = 0;
     _retryMs = 0;
+    _rainTimeMs = 0;
+    _rainRetryMs = 0;
     rebuild();
 }
 
-void Weather::requestForecast(const QList<QGeoCoordinate> &nodes)
+// hourly forecast of the variables for the places
+QNetworkReply *Weather::request(const QList<QGeoCoordinate> &places, const QStringList &variables)
 {
-    if (nodes.isEmpty())
-        return;
     QStringList lat, lon;
-    for (const auto &c : nodes) {
+    for (const auto &c : places) {
         lat.append(QString::number(c.latitude(), 'f', 4));
         lon.append(QString::number(c.longitude(), 'f', 4));
     }
-    QStringList vars;
-    for (int h : levels_agl)
-        vars << QString("wind_speed_%1m").arg(h) << QString("wind_direction_%1m").arg(h);
-    for (int p : levels_hpa)
-        vars << QString("wind_speed_%1hPa").arg(p) << QString("wind_direction_%1hPa").arg(p)
-             << QString("geopotential_height_%1hPa").arg(p);
-
     QUrlQuery q;
     q.addQueryItem("latitude", lat.join(','));
     q.addQueryItem("longitude", lon.join(','));
-    q.addQueryItem("hourly", vars.join(','));
+    q.addQueryItem("hourly", variables.join(','));
     q.addQueryItem("wind_speed_unit", "ms");
     q.addQueryItem("forecast_days", QString::number(forecast_days));
     q.addQueryItem("timezone", "UTC");
@@ -360,21 +446,117 @@ void Weather::requestForecast(const QList<QGeoCoordinate> &nodes)
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::UserAgentHeader, "apx-gcs");
     req.setTransferTimeout(30000);
-    _requested = nodes;
-    _reply = _net.get(req);
-    connect(_reply, &QNetworkReply::finished, this, &Weather::onReply);
     setProgress(0);
+    return _net.get(req);
 }
 
-static QList<double> jsonDoubles(const QJsonObject &hourly, const QString &key, int n)
+void Weather::requestForecast(const QList<QGeoCoordinate> &nodes)
 {
-    QList<double> list;
-    auto arr = hourly.value(key).toArray();
-    for (int i = 0; i < n; ++i) {
-        auto v = arr.at(i);
-        list.append(v.isDouble() ? v.toDouble() : qQNaN());
+    if (nodes.isEmpty())
+        return;
+    _requested = nodes;
+    _reply = request(nodes, forecastVariables());
+    connect(_reply, &QNetworkReply::finished, this, &Weather::onReply);
+}
+
+// the area of the route with the margins around it (1 is the whole margin)
+bool Weather::routeArea(double margin, double *west, double *east, double *south, double *north) const
+{
+    double w = 1e9, e = -1e9, s = 1e9, n = -1e9;
+    for (const auto &leg : _legs) {
+        for (const auto &c : leg.path.path()) {
+            w = qMin(w, c.longitude());
+            e = qMax(e, c.longitude());
+            s = qMin(s, c.latitude());
+            n = qMax(n, c.latitude());
+        }
     }
-    return list;
+    if (w > e || s > n)
+        return false;
+    const double deg_m = 111320;
+    const double mlat = qMax((n - s) * rain_margin, rain_margin_min_m / deg_m) * margin;
+    const double mlon = qMax((e - w) * rain_margin,
+                             rain_margin_min_m / (deg_m * qMax(0.1, std::cos(qDegreesToRadians((s + n) / 2)))))
+                        * margin;
+    *west = w - mlon;
+    *east = e + mlon;
+    *south = qMax(-85.0, s - mlat);
+    *north = qMin(85.0, n + mlat);
+    return true;
+}
+
+// the precipitation around the route is requested while its layer is shown
+void Weather::updateRain()
+{
+    if (!f_enabled->value().toBool() || layer() != Precipitation || _rainReply)
+        return;
+    double w, e, s, n;
+    if (!routeArea(rain_keep, &w, &e, &s, &n))
+        return;
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    const bool expired = now - _rainTimeMs > forecast_period_ms;
+    if ((!expired && _rain.covers(w, e, s, n)) || now < _rainRetryMs)
+        return;
+    routeArea(1, &w, &e, &s, &n);
+    _rainRequested = RainGrid::area(w, e, s, n, rain_grid, rain_grid);
+    _rainReply = request(_rainRequested.places(), rainVariables());
+    connect(_rainReply, &QNetworkReply::finished, this, &Weather::onRainReply);
+}
+
+void Weather::onRainReply()
+{
+    auto reply = qobject_cast<QNetworkReply *>(sender());
+    if (!reply)
+        return;
+    reply->deleteLater();
+    if (!_reply || _reply->isFinished())
+        setProgress(-1);
+
+    QString error;
+    if (reply->error() != QNetworkReply::NoError) {
+        if (reply->error() == QNetworkReply::OperationCanceledError && !f_enabled->value().toBool())
+            return;
+        int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        error = code ? tr("Forecast: HTTP %1").arg(code)
+                     : tr("Forecast: %1").arg(reply->errorString().section(" - ", -1));
+    } else {
+        auto grid = _rainRequested;
+        if (parseRain(reply->readAll(), &grid, &error)) {
+            _rain = grid;
+            _rainTimeMs = QDateTime::currentMSecsSinceEpoch();
+        } else {
+            error = tr("Forecast: %1").arg(error);
+        }
+    }
+    _rainError = error;
+    if (!error.isEmpty()) {
+        _rainRetryMs = QDateTime::currentMSecsSinceEpoch() + forecast_retry_ms;
+        QTimer::singleShot(forecast_retry_ms, this, &Weather::updateRain);
+    }
+    updateRainPicture();
+    // the route moved out of the area while the request was in progress
+    if (error.isEmpty())
+        updateRain();
+}
+
+void Weather::updateRainPicture()
+{
+    QVariantMap m;
+    if (f_enabled->value().toBool() && layer() == Precipitation && !_legs.isEmpty()) {
+        m = _rain.picture(departEpoch(), rain_picture);
+        if (!_rainError.isEmpty())
+            m["error"] = _rainError;
+        m["loading"] = !_rainReply.isNull() && !_rainReply->isFinished();
+    }
+    if (m.isEmpty() && _rainPicture.isEmpty())
+        return;
+    _rainPicture = m;
+    emit rainChanged();
+}
+
+qint64 Weather::departEpoch() const
+{
+    return QDateTime::currentSecsSinceEpoch() + qint64(departure()) * 3600;
 }
 
 void Weather::onReply()
@@ -383,7 +565,8 @@ void Weather::onReply()
     if (!reply)
         return;
     reply->deleteLater();
-    setProgress(-1);
+    if (!_rainReply || _rainReply->isFinished())
+        setProgress(-1);
 
     auto fail = [this](const QString &error) {
         _error = error;
@@ -401,73 +584,10 @@ void Weather::onReply()
         return;
     }
 
-    auto doc = QJsonDocument::fromJson(reply->readAll());
-    QJsonArray results;
-    if (doc.isArray())
-        results = doc.array();
-    else
-        results.append(doc.object());
-
     QList<ForecastNode> nodes;
-    for (int ni = 0; ni < results.size(); ++ni) {
-        auto r = results.at(ni).toObject();
-        if (r.contains("error")) {
-            fail(tr("Forecast: %1").arg(r.value("reason").toString()));
-            return;
-        }
-        ForecastNode n;
-        n.coordinate = ni < _requested.size()
-                           ? _requested.at(ni)
-                           : QGeoCoordinate(r.value("latitude").toDouble(), r.value("longitude").toDouble());
-        n.elevation = r.value("elevation").toDouble();
-        auto hourly = r.value("hourly").toObject();
-        auto times = hourly.value("time").toArray();
-        int cnt = times.size();
-        for (const auto &t : times) {
-            auto dt = QDateTime::fromString(t.toString(), Qt::ISODate);
-            dt.setTimeZone(QTimeZone::utc());
-            n.hours.append(dt.toSecsSinceEpoch());
-        }
-
-        // wind profile per hour
-        struct Src
-        {
-            QList<double> h, s, d;
-        };
-        QList<Src> src;
-        for (int h : levels_agl) {
-            Src s;
-            s.s = jsonDoubles(hourly, QString("wind_speed_%1m").arg(h), cnt);
-            s.d = jsonDoubles(hourly, QString("wind_direction_%1m").arg(h), cnt);
-            s.h = QList<double>(cnt, n.elevation + h);
-            src.append(s);
-        }
-        for (int p : levels_hpa) {
-            Src s;
-            s.s = jsonDoubles(hourly, QString("wind_speed_%1hPa").arg(p), cnt);
-            s.d = jsonDoubles(hourly, QString("wind_direction_%1hPa").arg(p), cnt);
-            s.h = jsonDoubles(hourly, QString("geopotential_height_%1hPa").arg(p), cnt);
-            src.append(s);
-        }
-        for (int hi = 0; hi < cnt; ++hi) {
-            QList<ForecastNode::Level> levels;
-            for (const auto &s : src) {
-                double h = s.h.at(hi), sp = s.s.at(hi), dir = s.d.at(hi);
-                if (qIsNaN(h) || qIsNaN(sp) || qIsNaN(dir))
-                    continue;
-                double rad = qDegreesToRadians(dir);
-                levels.append({h, -sp * std::sin(rad), -sp * std::cos(rad)});
-            }
-            std::sort(levels.begin(), levels.end(), [](const auto &a, const auto &b) {
-                return a.h < b.h;
-            });
-            n.profile.append(levels);
-        }
-        if (!n.hours.isEmpty())
-            nodes.append(n);
-    }
-    if (nodes.isEmpty()) {
-        fail(tr("Forecast: empty reply"));
+    QString error;
+    if (!parseForecast(reply->readAll(), _requested, &nodes, &error)) {
+        fail(tr("Forecast: %1").arg(error));
         return;
     }
     _nodes = nodes;
@@ -479,135 +599,68 @@ void Weather::onReply()
         scheduleRebuild();
 }
 
-bool Weather::windAt(const QGeoCoordinate &c, double altMsl, qint64 epoch, double *u, double *v, QString *time) const
-{
-    *u = *v = 0;
-    if (_nodes.isEmpty())
-        return false;
-    // two nearest nodes
-    int i1 = -1, i2 = -1;
-    double d1 = 1e12, d2 = 1e12;
-    for (int i = 0; i < _nodes.size(); ++i) {
-        double d = _nodes.at(i).coordinate.distanceTo(c);
-        if (d < d1) {
-            i2 = i1;
-            d2 = d1;
-            i1 = i;
-            d1 = d;
-        } else if (d < d2) {
-            i2 = i;
-            d2 = d;
-        }
-    }
-    const auto &n1 = _nodes.at(i1);
-    int h1 = n1.hourIndex(epoch);
-    if (h1 < 0)
-        return false;
-    *time = QDateTime::fromSecsSinceEpoch(n1.hours.at(h1), QTimeZone::utc()).toString("dd.MM HH:mm");
-    double u1, v1;
-    n1.windAt(h1, altMsl, &u1, &v1);
-    if (i2 < 0 || d1 < 1) {
-        *u = u1;
-        *v = v1;
-        return true;
-    }
-    const auto &n2 = _nodes.at(i2);
-    double u2, v2;
-    n2.windAt(n2.hourIndex(epoch), altMsl, &u2, &v2);
-    // inverse distance weights
-    double w1 = 1 / d1, w2 = 1 / d2;
-    *u = (u1 * w1 + u2 * w2) / (w1 + w2);
-    *v = (v1 * w1 + v2 * w2) / (w1 + w2);
-    return true;
-}
-
-// route points every step and on the waypoints: planned altitude and the wind on it
+// the route with the forecast and the navigation computation
 void Weather::compute()
 {
     if (_legs.isEmpty()) {
-        _points->reset({});
+        clear();
         return;
     }
     // altitude reference for AGL waypoints: home, or the model terrain at the start
     const double ref = _refValid ? _refHmsl : (_nodes.isEmpty() ? 0 : _nodes.first().elevation);
-    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    const qint64 depart = departEpoch();
+    double ias = f_airspeed->value().toDouble();
+    if (!(ias > 0))
+        ias = airspeed_default;
 
-    QList<RoutePoint> out;
-    double windMin = 1e9, windMax = 0;
-    auto addPoint = [&](const QGeoCoordinate &c, int leg, bool waypoint, double dist, double track, double altMsl) {
-        RoutePoint rp;
-        rp.coordinate = c;
-        rp.leg = leg;
-        rp.waypoint = waypoint;
-        rp.dist = dist;
-        rp.track = track;
-        rp.altMsl = altMsl;
-        rp.altAgl = altMsl - ref;
-        double u, v;
-        if (windAt(c, altMsl, now, &u, &v, &rp.time)) {
-            rp.windSpeed = std::hypot(u, v);
-            rp.windDir = std::fmod(qRadiansToDegrees(std::atan2(-u, -v)) + 360.0, 360.0);
-            windMin = qMin(windMin, rp.windSpeed);
-            windMax = qMax(windMax, rp.windSpeed);
-        }
-        out.append(rp);
-    };
-
-    double dist = 0;
-    double next = 0;
-    double altPrev = ref; // the start point is on the ground
-    for (int li = 0; li < _legs.size(); ++li) {
-        const auto &leg = _legs.at(li);
-        const auto &p = leg.path.path();
-        const double alt = leg.amsl ? leg.alt : ref + leg.alt;
-        if (p.size() < 2) {
-            // no path to the waypoint: the route starts here
-            if (!p.isEmpty())
-                addPoint(p.last(), li, true, dist, 0, alt);
-            altPrev = alt;
-            continue;
-        }
-        double legLen = 0;
-        for (int i = 1; i < p.size(); ++i)
-            legLen += p.at(i - 1).distanceTo(p.at(i));
-        double legPos = 0;
-        // the autopilot commands the waypoint altitude at the leg start,
-        // with the altitude tracking it changes linearly along the leg
-        auto altAt = [&](double pos) {
-            return (leg.atrack && legLen > 0) ? altPrev + (alt - altPrev) * pos / legLen : alt;
-        };
-        double az = 0;
-        for (int i = 1; i < p.size(); ++i) {
-            const auto &a = p.at(i - 1);
-            const auto &b = p.at(i);
-            double len = a.distanceTo(b);
-            az = a.azimuthTo(b);
-            while (next < dist + len) {
-                double s = next - dist;
-                addPoint(a.atDistanceAndAzimuth(s, az), li, false, next, az, altAt(legPos + s));
-                next += route_step_m;
-            }
-            dist += len;
-            legPos += len;
-        }
-        // the waypoint itself, with the course of the incoming segment
-        addPoint(p.last(), li, true, dist, az, alt);
-        if (next < dist + route_step_m / 2)
-            next = dist + route_step_m; // no route point right next to the waypoint
-        altPrev = alt;
-    }
+    auto route = computeRoute(_legs, _nodes, ref, depart, ias);
     setSelected(-1);
-    _points->reset(out);
+    setCursor({});
+    _points->reset(route.points);
+    setNavTimes(route.points);
+    setSection(route.section);
+    updateRainPicture();
+
+    QVariantMap m = route.summary;
+    m["error"] = _error;
+    m["forecastMs"] = _forecastTimeMs;
+    const bool forecast = !_nodes.isEmpty();
+    const double dist = m.value("distance").toDouble();
+    const int unflyableLeg = m.value("unflyableLeg").toInt();
+    const double iceDist = m.value("icingDist").toDouble();
+    const double cloudDist = m.value("cloudDist").toDouble();
+    const double aboveDist = m.value("aboveBaseDist").toDouble();
+    const double precipMax = m.value("precipMax").toDouble();
+
+    // what to mind, by the layers (the Layer enum)
+    QStringList wind, clouds, temperature, precipitation;
+    if (unflyableLeg >= 0)
+        wind << tr("Wind is stronger than the airspeed on the leg to WP%1").arg(unflyableLeg + 1);
+    if (iceDist > 0) {
+        const auto icing = tr("Icing: %1 km in cloud below zero").arg(iceDist / 1000, 0, 'f', 1);
+        clouds << icing;
+        temperature << icing;
+    }
+    if (cloudDist > 0)
+        clouds << tr("In cloud: %1 km of the route").arg(cloudDist / 1000, 0, 'f', 1);
+    if (aboveDist > 0)
+        clouds << tr("Above the cloud base: %1 km of the route").arg(aboveDist / 1000, 0, 'f', 1);
+    if (precipMax >= precip_warn_mmh)
+        precipitation << tr("Precipitation on the route up to %1 mm/h").arg(precipMax, 0, 'f', 1);
+    m["warnings"] = QVariantList{wind, clouds, temperature, precipitation};
+
+    _summary = m;
+    emit summaryChanged();
 
     QString status = _error;
     if (status.isEmpty()) {
-        if (_nodes.isEmpty())
+        if (!forecast)
             status = tr("Route %1 km, no forecast").arg(dist / 1000, 0, 'f', 1);
         else
             status = tr("Route %1 km, wind %2-%3 m/s, forecast %4 UTC")
                          .arg(dist / 1000, 0, 'f', 1)
-                         .arg(windMin, 0, 'f', 0)
-                         .arg(windMax, 0, 'f', 0)
+                         .arg(m.value("windMin").toDouble(), 0, 'f', 0)
+                         .arg(m.value("windMax").toDouble(), 0, 'f', 0)
                          .arg(QDateTime::fromMSecsSinceEpoch(_forecastTimeMs, QTimeZone::utc()).toString("HH:mm"));
     }
     setStatus(status);

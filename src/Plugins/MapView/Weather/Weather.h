@@ -21,7 +21,9 @@
  */
 #pragma once
 
+#include "WeatherForecast.h"
 #include "WeatherModel.h"
+#include "WeatherRoute.h"
 
 #include <Fact/Fact.h>
 #include <QtCore>
@@ -29,26 +31,11 @@
 #include <QtPositioning>
 
 class Unit;
+class Waypoint;
 
-// Open-Meteo hourly wind profile at one point of the route
-struct ForecastNode
-{
-    struct Level
-    {
-        double h; // height, m MSL
-        double u; // wind east component, m/s (blowing to)
-        double v; // wind north component, m/s
-    };
-    QGeoCoordinate coordinate;
-    double elevation{0};         // model terrain, m MSL
-    QList<qint64> hours;         // epoch seconds (UTC) of the hourly values
-    QList<QList<Level>> profile; // [hour] levels sorted by height
-
-    int hourIndex(qint64 epoch) const;
-    void windAt(int hour, double altMsl, double *u, double *v) const;
-};
-
-// Wind along the mission route at the planned altitude, every 100 m and on the waypoints
+// Weather along the mission route, one layer at a time: the wind at the planned altitude on
+// the map, the cloud and the temperature by the altitudes along the route, the precipitation
+// over the map. The times of the mission waypoints are computed with the forecast wind
 class Weather : public Fact
 {
     Q_OBJECT
@@ -60,10 +47,33 @@ class Weather : public Fact
     // the map shows every stride-th point (set from the map zoom), the waypoints always
     Q_PROPERTY(int stride READ stride WRITE setStride NOTIFY strideChanged)
 
+    // The settings for the map items. The names differ from the names of the setting facts:
+    // a child fact is reached from QML by its name
+    // what is shown, the Layer enum
+    Q_PROPERTY(int shownLayer READ layer WRITE setLayer NOTIFY layerChanged)
+    // departure, hours from now
+    Q_PROPERTY(int departureHours READ departure WRITE setDeparture NOTIFY departureChanged)
+    Q_PROPERTY(int departureMax READ departureMax CONSTANT)
+    // the route as a whole: totals, extremes, the weather at the start and the warnings
+    Q_PROPERTY(QVariantMap summary READ summary NOTIFY summaryChanged)
+    // the air along the route by the altitudes (RouteResult::section), for the charts
+    Q_PROPERTY(QVariantMap section READ section NOTIFY sectionChanged)
+    // precipitation around the route at the departure time (RainGrid::picture), with the
+    // "error" of the request; empty when the layer is not shown
+    Q_PROPERTY(QVariantMap rain READ rain NOTIFY rainChanged)
+    // the place of the route pointed on a chart, marked on the map; invalid is none
+    Q_PROPERTY(QGeoCoordinate cursor READ cursor WRITE setCursor NOTIFY cursorChanged)
+
 public:
     explicit Weather(Fact *parent = nullptr);
 
+    enum Layer { Wind, Clouds, Temperature, Precipitation };
+    Q_ENUM(Layer)
+
     Fact *f_enabled;
+    Fact *f_layer;
+    Fact *f_airspeed;
+    Fact *f_departure;
 
     QAbstractListModel *points() const { return _points; }
     QString status() const { return _status; }
@@ -72,27 +82,31 @@ public:
     int stride() const;
     void setStride(int v);
 
-private:
-    // one mission leg: the path to the waypoint and its altitude
-    struct Leg
-    {
-        QGeoPath path;
-        double alt{0}; // waypoint altitude
-        bool amsl{false};
-        bool atrack{false}; // linear altitude control along the leg
-    };
+    int layer() const { return f_layer->value().toInt(); }
+    void setLayer(int v) { f_layer->setValue(v); }
+    int departure() const { return f_departure->value().toInt(); }
+    void setDeparture(int v) { f_departure->setValue(v); }
+    int departureMax() const;
+    QVariantMap summary() const { return _summary; }
+    QVariantMap section() const { return _section; }
+    QVariantMap rain() const { return _rainPicture; }
+    QGeoCoordinate cursor() const { return _cursor; }
+    void setCursor(const QGeoCoordinate &c);
 
+private:
     WeatherModel *_points;
 
     QNetworkAccessManager _net;
     QPointer<QNetworkReply> _reply;
     QTimer _rebuildTimer; // debounce of the mission edits
     QTimer _refreshTimer; // forecast period
+    QTimer _computeTimer; // debounce of the settings
 
     QPointer<Unit> _unit;
     QObject *_watcher{nullptr}; // context of the mission connections, deleted on rebind
 
-    QList<Leg> _legs;
+    QList<RouteLeg> _legs;
+    QList<QPointer<Waypoint>> _wps; // the waypoints of the legs
     double _refHmsl{0}; // mission reference altitude (home), m MSL
     bool _refValid{false};
 
@@ -101,9 +115,21 @@ private:
     qint64 _forecastTimeMs{0};
     qint64 _retryMs{0};
 
+    // precipitation around the route, loaded while its layer is shown
+    QPointer<QNetworkReply> _rainReply;
+    RainGrid _rain;
+    RainGrid _rainRequested;
+    qint64 _rainTimeMs{0};
+    qint64 _rainRetryMs{0};
+    QString _rainError;
+    QVariantMap _rainPicture;
+    QVariantMap _section;
+    QGeoCoordinate _cursor;
+
     int _selected{-1};
     QString _status;
     QString _error;
+    QVariantMap _summary;
     void setStatus(const QString &status);
 
     Fact *refFact() const;
@@ -113,20 +139,34 @@ private:
     QList<QGeoCoordinate> forecastNodes() const;
     bool nodesCover(const QList<QGeoCoordinate> &nodes) const;
     void requestForecast(const QList<QGeoCoordinate> &nodes);
+    QNetworkReply *request(const QList<QGeoCoordinate> &places, const QStringList &variables);
+    qint64 departEpoch() const;
     void compute();
     void clear();
+    void setSection(const QVariantMap &section);
 
-    // wind at the point: distance weighted of the two nearest nodes
-    bool windAt(const QGeoCoordinate &c, double altMsl, qint64 epoch, double *u, double *v, QString *time) const;
+    bool routeArea(double margin, double *west, double *east, double *south, double *north) const;
+    void updateRain();
+    void updateRainPicture();
+
+    void setNavTimes(const QList<RoutePoint> &points);
+    void clearNavTimes(const QList<QPointer<Waypoint>> &wps);
 
 private slots:
     void onEnabledChanged();
     void rebuild();
     void onReply();
+    void onRainReply();
     void refresh();
 
 signals:
     void statusChanged();
     void selectedChanged();
     void strideChanged();
+    void layerChanged();
+    void departureChanged();
+    void summaryChanged();
+    void sectionChanged();
+    void rainChanged();
+    void cursorChanged();
 };
