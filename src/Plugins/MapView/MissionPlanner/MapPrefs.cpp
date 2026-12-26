@@ -21,6 +21,7 @@
  */
 #include "MapPrefs.h"
 
+#include <App/AppRoot.h>
 #include <App/AppSecrets.h>
 
 // secrets the tiles loader declares for the keys of the providers
@@ -29,6 +30,11 @@ static const QString keysPrefix = QStringLiteral("tiles/");
 MapPrefs::MapPrefs(Fact *parent)
     : Fact(parent, "prefs", tr("Preferences"), tr("Map view settings"), Action | IconOnly, "wrench")
 {
+    // Offline mode and the maps in files are facts of the tiles loader, shown here with the
+    // rest of the map settings: bound as its plugin is loaded, their values stay where they were
+    f_offline = new Fact(this, "offline");
+    f_offline->setVisible(false);
+
     // providers and their map types are those of the tiles loader, set by the map view
     f_provider = new Fact(this,
                           "provider",
@@ -72,6 +78,27 @@ MapPrefs::MapPrefs(Fact *parent)
         for (const auto &info : secrets->declared(keysPrefix))
             secrets->load(info.name);
     });
+
+    f_pmtiles = new Fact(this, "pmtiles", "", "", Group);
+    f_pmtiles->setVisible(false);
+
+    auto tools = AppRoot::instance()->f_tools;
+    connect(tools, &Fact::itemInserted, this, &MapPrefs::updateLoader);
+    connect(tools, &Fact::itemRemoved, this, &MapPrefs::updateLoader);
+    updateLoader();
+}
+
+void MapPrefs::updateLoader()
+{
+    // the tiles loader, where its plugin is loaded
+    const auto loader = AppRoot::instance()->f_tools->child("location");
+    const auto bind = [loader](Fact *f) {
+        const auto src = loader ? loader->child(f->name()) : nullptr;
+        f->setBinding(src);
+        f->setVisible(src != nullptr);
+    };
+    bind(f_offline);
+    bind(f_pmtiles);
 }
 
 void MapPrefs::updateKeys()
