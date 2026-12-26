@@ -3,7 +3,62 @@ set(target ${PROJECT_NAME})
 set(SRCS "*.[ch]*;qml")
 apx_glob_srcs(SRCS)
 
-add_executable(${target} ${SRCS})
+qt_add_executable(${target} ${SRCS})
+
+if(ANDROID)
+    set(android_package_dir "${CMAKE_CURRENT_BINARY_DIR}/android-package")
+
+    file(MAKE_DIRECTORY "${android_package_dir}/assets/data")
+
+    file(COPY "${APX_RESOURCES_DIR}/"
+        DESTINATION "${android_package_dir}/assets/data"
+        PATTERN "android" EXCLUDE
+    )
+
+    # own manifest: the Qt template with the screen locked to landscape
+    configure_file(
+        "${APX_RESOURCES_DIR}/android/AndroidManifest.xml"
+        "${android_package_dir}/AndroidManifest.xml" COPYONLY
+    )
+
+    set_target_properties(${target} PROPERTIES
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${android_package_dir}"
+    )
+    # Android takes a package as an update by its version code, which must grow with the
+    # version: 11.2.34 is 11002034
+    math(
+        EXPR
+        android_version_code
+        "${PROJECT_VERSION_MAJOR} * 1000000 + ${PROJECT_VERSION_MINOR} * 1000 + ${PROJECT_VERSION_PATCH}"
+    )
+
+    set_target_properties(
+        ${target}
+        PROPERTIES QT_ANDROID_PACKAGE_NAME "com.uavos.apx.gcs"
+                   QT_ANDROID_APP_NAME "APX Ground Control"
+                   QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
+                   QT_ANDROID_VERSION_CODE "${android_version_code}"
+                   # plugins keep their QML in own sources: scan them too, so that
+                   # the QML modules they import get into the APK
+                   QT_QML_ROOT_PATH "${CMAKE_SOURCE_DIR}/src"
+    )
+
+    # androiddeployqt does not discover the Qt dependencies of libraries listed
+    # only in QT_ANDROID_EXTRA_LIBS. Make the plugin-only modules visible from
+    # the application target so they are deployed into the APK as well.
+    target_link_libraries(
+        ${target}
+        PRIVATE Qt6::Concurrent Qt6::Location Qt6::Multimedia Qt6::PrintSupport
+                Qt6::QuickWidgets Qt6::TextToSpeech
+    )
+
+    # Built-in APX plugins are loaded dynamically, so explicitly put them into the APK.
+    get_property(apx_android_plugins GLOBAL PROPERTY APX_PLUGINS)
+    foreach(plugin IN LISTS apx_android_plugins)
+        add_dependencies(${target} ${plugin})
+        set_property(TARGET ${target} APPEND PROPERTY QT_ANDROID_EXTRA_LIBS "$<TARGET_FILE:${plugin}>")
+    endforeach()
+endif()
 
 apx_qrc(${target} BASE "qml" SRCS "**")
 
@@ -71,4 +126,10 @@ elseif(UNIX AND NOT APPLE)
 
 elseif(WIN32)
     message(WARNING "Not implemented")
+endif()
+
+if(ANDROID)
+    # OpenSSL is not a part of Qt for Android
+    include(apx_gcs_android_openssl)
+    apx_android_openssl(${target})
 endif()

@@ -157,22 +157,27 @@ Map {
     onCopyrightLinkActivated: Qt.openUrlExternally(link)
 
     // user controls
-    /*PinchHandler {
+    // two finger zoom on touch screens
+    property var pinchCoordinate: center
+    PinchHandler {
         id: pinch
         target: null
+        acceptedDevices: PointerDevice.TouchScreen
         onActiveChanged: if (active) {
-            control.startCentroid = control.toCoordinate(pinch.centroid.position, false)
+            flickAnimation.stop()
+            anim.stop()
+            control.pinchCoordinate = control.toCoordinate(pinch.centroid.position, false)
         }
         onScaleChanged: (delta) => {
             control.zoomLevel += Math.log2(delta)
-            control.alignCoordinateToPoint(control.startCentroid, pinch.centroid.position)
+            // keep the map under the fingers, unless it follows an item
+            if (!control.follow)
+                control.alignCoordinateToPoint(control.pinchCoordinate, pinch.centroid.position)
         }
-        onRotationChanged: (delta) => {
-            control.bearing -= delta
-            control.alignCoordinateToPoint(control.startCentroid, pinch.centroid.position)
-        }
-        grabPermissions: PointerHandler.TakeOverForbidden
-    }*/
+        // the first finger is already grabbed by the mouse area or by the drag handler
+        grabPermissions:
+            (PointerHandler.CanTakeOverFromItems | PointerHandler.CanTakeOverFromHandlersOfDifferentType | PointerHandler.ApprovesTakeOverByAnything)
+    }
     WheelHandler {
         id: wheel
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad

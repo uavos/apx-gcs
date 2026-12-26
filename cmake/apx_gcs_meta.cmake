@@ -10,7 +10,9 @@ endfunction()
 
 function(apx_metadata_generate)
 
-    if(APPLE)
+    if(ANDROID)
+        set(platform "android")
+    elseif(APPLE)
         set(platform "macos")
     elseif(UNIX)
         set(platform "linux")

@@ -1,4 +1,14 @@
-if(APPLE)
+if(ANDROID)
+    # Android deployment is handled by androiddeployqt, not by the desktop installer.
+    set(APX_INSTALL_APP_DIR ".")
+    set(APX_INSTALL_BIN_DIR ".")
+    set(APX_INSTALL_LIBS_DIR ".")
+    set(APX_INSTALL_PLUGINS_DIR ".")
+    set(APX_INSTALL_DATA_DIR ".")
+    set(APX_INSTALL_RPATH "")
+    set(APX_INSTALL_PLUGINS_RPATH "")
+
+elseif(APPLE)
     set(APX_INSTALL_APP_DIR "${PROJECT_DESCRIPTION}.app")
     set(prefix "${APX_INSTALL_APP_DIR}/Contents")
     set(APX_INSTALL_BIN_DIR "${prefix}/MacOS")

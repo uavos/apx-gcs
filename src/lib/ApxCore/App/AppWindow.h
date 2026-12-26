@@ -33,6 +33,9 @@ class AppWindow : public Fact
 public:
     explicit AppWindow(Fact *parent, AppPlugin *plugin);
 
+protected:
+    bool eventFilter(QObject *obj, QEvent *event) override;
+
 private:
     AppPlugin *plugin;
     QWidget *w;

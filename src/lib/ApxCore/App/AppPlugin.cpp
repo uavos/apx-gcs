@@ -274,21 +274,26 @@ void AppPlugin::enabledChanged()
 bool AppPlugin::checkLib(const QString &fname)
 {
     QFileInfo tool(plugins->check_tool);
-    if (!tool.exists()) {
-        qWarning() << "no tool:" << tool.absoluteFilePath();
-        return true;
-    }
-
-    QSettings sx;
-    sx.beginGroup("plugins_test");
     QCryptographicHash h(QCryptographicHash::Sha1);
     QFileInfo fi(fname);
     h.addData(fname.toUtf8());
     h.addData(fi.filePath().toUtf8());
     h.addData(fi.lastModified().toString().toUtf8());
-    h.addData(tool.filePath().toUtf8());
-    h.addData(tool.lastModified().toString().toUtf8());
+    if (tool.exists()) {
+        h.addData(tool.filePath().toUtf8());
+        h.addData(tool.lastModified().toString().toUtf8());
+    }
     _hash = h.result().toHex().toUpper();
+
+    if (!tool.exists()) {
+#ifndef Q_OS_ANDROID
+        qWarning() << "no tool:" << tool.absoluteFilePath();
+#endif
+        return true;
+    }
+
+    QSettings sx;
+    sx.beginGroup("plugins_test");
     if (sx.value(name).toString() == _hash) {
         // qDebug() << "already checked" << name << hash;
         return true;

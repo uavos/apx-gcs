@@ -1,3 +1,7 @@
+if(ANDROID)
+    return()
+endif()
+
 apx_module(
     TYPE
     SHARED
