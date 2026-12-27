@@ -1,0 +1,272 @@
+/*
+ * APX Autopilot project <http://docs.uavos.com>
+ *
+ * Copyright (c) 2003-2026, Aliaksei Stratsilatau <sa@uavos.com>
+ * All rights reserved
+ *
+ * This file is part of APX Ground Control.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+import QtQuick
+import QtQuick.Controls
+import QtPositioning
+
+import Apx.Common
+import Apx.Map.Common as MapCommon
+import Apx.Map3D
+
+// The 3D map with the marks of the mission items over it
+Item {
+    id: control
+
+    property var map3d // the Map3D plugin
+    property var host  // the item that holds this view, see Map3DPlugin.qml
+
+    readonly property var map: ui.map
+    readonly property var tiles: apx.tools ? apx.tools.location : null
+
+    readonly property var unit: apx.fleet.current
+    readonly property var vm: unit ? unit.mandala : null
+    readonly property var unitPos: unit ? unit.coordinate : QtPositioning.coordinate()
+    onUnitChanged: view.clearTrack()
+
+    // the view is opened on what the flat map shows
+    property bool placed: false
+    function place()
+    {
+        if(placed || height < 2 || !map) return
+        placed = true
+        view.setView(map.center, map.zoomLevel, map.bearing)
+    }
+    Component.onCompleted: place()
+    onHeightChanged: place()
+
+    Map3DView {
+        id: view
+        anchors.fill: parent
+
+        tileLoader: control.tiles
+        scene: control.map3d ? control.map3d.scene : null
+        cachePath: control.map3d ? control.map3d.cachePath : ""
+        offline: control.tiles ? control.tiles.offline.value : false
+
+        unitCoordinate: control.unitPos
+        // a unit that does not know where it is tells zeros
+        unitVisible: control.unitPos.isValid && (control.unitPos.latitude !== 0 || control.unitPos.longitude !== 0)
+        unitHmsl: control.vm ? control.vm.est.pos.hmsl.value : 0
+        unitRoll: control.vm ? control.vm.est.att.roll.value : 0
+        unitPitch: control.vm ? control.vm.est.att.pitch.value : 0
+        unitYaw: control.vm ? control.vm.est.att.yaw.value : 0
+
+        // what is shown, for the flat map to be left there
+        onRevisionChanged: {
+            if(!control.host || !control.placed) return
+            control.host.viewCenter = center
+            control.host.viewZoom = zoomLevel
+        }
+
+        // A click on a mark chooses its item. A click on the ground is a click on the flat map
+        // there: its tools work as they do, the one chosen to add a mission item adds it,
+        // the right button opens the menu
+        onClicked: (coordinate, point) => {
+            if(!control.map) return
+            if(!control.adding) {
+                var mark = control.markAt(point)
+                if(mark) {
+                    if(control.map3d) control.map3d.itemClicked(mark.info.kind, mark.info.index)
+                    return
+                }
+            }
+            if(!coordinate.isValid) return
+            control.map.mouseClickCoordinate = coordinate
+            control.map.clicked(coordinate)
+            if(control.map3d) control.map3d.deselectItems()
+        }
+        onMenuRequested: (coordinate, point) => {
+            if(!control.map || !coordinate.isValid) return
+            control.map.mouseClickCoordinate = coordinate
+            control.map.pressX = point.x
+            control.map.pressY = point.y
+            control.map.menuRequested()
+        }
+
+        // two fingers: closer and farther, around
+        PinchHandler {
+            target: null
+            onScaleChanged: (delta) => { view.distance = view.distance / delta }
+            onRotationChanged: (delta) => { view.bearing = view.bearing - delta }
+        }
+    }
+
+    // Marks of the waypoints, runways and points, where they are seen: the squares of the flat map,
+    // of its size. A click chooses the item, one more opens it. The item chosen is moved by
+    // its mark: a waypoint at its altitude, the others over the ground. The white marks of
+    // a runway are its end and the start of its approach: they turn it and make them longer
+    readonly property var labels: view.labels
+    // a tool of the flat map is chosen to add items: clicks are for it, as on the flat map
+    readonly property bool adding: map && map.selectedTool ? true : false
+    readonly property real fontSize: map && map.fontSize ? map.fontSize : Style.fontSize
+
+    function markAt(point)
+    {
+        var found = null
+        for(var i = 0; i < marks.count; ++i) {
+            var m = marks.itemAt(i)
+            if(!m || !m.visible || !m.contains(m.mapFromItem(view, point.x, point.y))) continue
+            if(!found || m.z > found.z) found = m
+        }
+        return found
+    }
+
+    Repeater {
+        id: marks
+        model: control.labels.length
+        delegate: Item {
+            id: label
+
+            required property int index
+            readonly property var info: control.labels[index] || ({})
+            readonly property string kind: info.kind || ""
+            // the handles of a runway are white, as on the flat map
+            readonly property bool handle: kind === "rwe" || kind === "rwa"
+            readonly property bool selected: info.selected === true
+            // marked by a check of the mission: the ground is too close, a zone not to fly in
+            readonly property bool alarmed: info.alarm === true
+            readonly property string title: kind === "rwa"
+                                            ? (info.approach > 0 ? apx.distanceToString(info.approach) : "H----")
+                                            : (info.title || "")
+            readonly property vector3d place: {
+                view.revision
+                if(info.lat === undefined) return Qt.vector3d(0, 0, -1)
+                return view.project(info.lat, info.lon, info.hmsl)
+            }
+            // While dragged, under the cursor: the mission follows a moment later.
+            // The start of the approach stays on the line of its runway
+            property bool dragging: false
+            property point dragPoint
+            readonly property bool held: dragging && kind !== "rwa"
+
+            visible: place.z > 0
+            width: square.width
+            height: square.height
+            x: Math.round((held ? dragPoint.x : place.x) - width / 2)
+            y: Math.round((held ? dragPoint.y : place.y) - height / 2)
+            z: dragging ? 4 : selected && !handle ? 3 : handle ? 1 : 2
+
+            Rectangle {
+                anchors.centerIn: parent
+                visible: label.alarmed
+                width: square.width + 10
+                height: square.height + 10
+                antialiasing: true
+                border.width: 2
+                border.color: "#FF0000"
+                radius: height / 10
+                color: "#FF0000"
+                opacity: 0.8
+            }
+            // the item is chosen
+            Rectangle {
+                anchors.centerIn: parent
+                visible: label.selected && !label.handle
+                width: square.width + 10
+                height: square.height + 10
+                antialiasing: true
+                border.width: 2
+                border.color: "#FFFFFF"
+                radius: height / square.radiusFactor
+                color: "#50FFFFFF"
+                opacity: ui.effects ? 0.6 : 1
+            }
+            MapCommon.MapText {
+                id: square
+                square: true
+                radiusFactor: 10
+                horizontalAlignment: Text.AlignHCenter
+                font: apx.font_narrow(control.fontSize)
+                text: label.title
+                color: label.handle ? "white"
+                     : label.alarmed ? "#ffdead"
+                     : label.kind === "wp" ? MapCommon.Style.cWaypoint
+                     : label.kind === "rw" ? MapCommon.Style.cRunway
+                                           : MapCommon.Style.cPoint
+                textColor: label.alarmed ? "#ff0000" : label.handle || label.kind === "wp" ? "black" : "white"
+            }
+            MouseArea {
+                anchors.fill: parent
+                enabled: !control.adding
+                hoverEnabled: enabled
+                cursorShape: Qt.PointingHandCursor
+                preventStealing: true
+
+                property point pressPoint
+                property bool moved: false
+
+                // An item not chosen is not held by its mark: the view under it is dragged
+                // and tells the click, see markAt()
+                onPressed: (mouse) => {
+                    if(!label.selected) {
+                        mouse.accepted = false
+                        return
+                    }
+                    pressPoint = mapToItem(control, mouse.x, mouse.y)
+                    moved = false
+                }
+                onPositionChanged: (mouse) => {
+                    if(!pressed) return
+                    var p = mapToItem(control, mouse.x, mouse.y)
+                    if(!moved && Math.abs(p.x - pressPoint.x) + Math.abs(p.y - pressPoint.y) < 6) return
+                    moved = true
+                    label.dragPoint = p
+                    label.dragging = true
+                    var c = label.kind === "wp" ? view.coordinateAtLevel(p.x, p.y, label.info.hmsl)
+                                                : view.coordinateAt(p.x, p.y)
+                    if(c.isValid && control.map3d)
+                        control.map3d.itemMoved(label.kind, label.info.index, c)
+                }
+                onReleased: label.dragging = false
+                onCanceled: label.dragging = false
+                onClicked: {
+                    if(!moved && control.map3d)
+                        control.map3d.itemClicked(label.kind, label.info.index)
+                }
+            }
+        }
+    }
+
+    BusyIndicator {
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: Style.buttonSize * 1.5
+        width: Style.buttonSize
+        height: width
+        running: view.loading
+        visible: running
+    }
+
+    // the heights are open data, shown with their source
+    Text {
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: Style.spacing
+        anchors.bottomMargin: 1
+        visible: view.relief
+        font: apx.font_narrow(Style.buttonSize * 0.38)
+        color: "#fff"
+        style: Text.Outline
+        styleColor: "#80000000"
+        text: qsTr("Terrain: Mapzen, AWS Open Data")
+    }
+}
