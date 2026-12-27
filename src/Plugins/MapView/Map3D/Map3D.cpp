@@ -1,0 +1,280 @@
+/*
+ * APX Autopilot project <http://docs.uavos.com>
+ *
+ * Copyright (c) 2003-2026, Aliaksei Stratsilatau <sa@uavos.com>
+ * All rights reserved
+ *
+ * This file is part of APX Ground Control.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+#include "Map3D.h"
+#include "Map3DView.h"
+
+#include <App/App.h>
+#include <App/AppDirs.h>
+#include <Fleet/Fleet.h>
+#include <Fleet/Unit.h>
+#include <Mission/MissionGroup.h>
+#include <Mission/Poi.h>
+#include <Mission/Runway.h>
+#include <Mission/UnitMission.h>
+#include <Mission/Waypoint.h>
+
+#include <QtQml>
+#include <cmath>
+
+Map3D::Map3D(Fact *parent)
+    : Fact(parent, QString(PLUGIN_NAME).toLower(), tr("3D map"), tr("Map with the relief of the ground"), Group)
+    , m_scene(new Map3DScene(this))
+{
+    setIcon("video-3d");
+    // nothing to set: not listed with the tools
+    setVisible(false);
+
+    m_rebuildTimer.setSingleShot(true);
+    m_rebuildTimer.setInterval(50);
+    connect(&m_rebuildTimer, &QTimer::timeout, this, &Map3D::rebuild);
+
+    connect(Fleet::instance(), &Fleet::currentChanged, this, &Map3D::bindUnit);
+    bindUnit();
+
+    qmlRegisterType<Map3DView>("Apx.Map3D", 1, 0, "Map3DView");
+
+    loadQml("qrc:/" PLUGIN_NAME "/Map3DPlugin.qml");   // the view, in place of the flat map
+    loadQml("qrc:/" PLUGIN_NAME "/Map3DControls.qml"); // its button over the map
+}
+
+void Map3D::setShow(bool v)
+{
+    if (m_show == v)
+        return;
+    m_show = v;
+    emit showChanged();
+    // the mission is read when it is looked at
+    if (m_show)
+        m_rebuildTimer.start();
+}
+
+QString Map3D::cachePath() const
+{
+    return AppDirs::storage().absoluteFilePath("terrain/terrarium");
+}
+
+// height of the home above the sea, as the unit tells it
+static Fact *refFact(Unit *unit)
+{
+    if (!unit || !unit->f_mandala)
+        return nullptr;
+    return unit->f_mandala->fact(mandala::est::nav::ref::hmsl::uid);
+}
+
+void Map3D::bindUnit()
+{
+    if (m_watcher) {
+        delete m_watcher;
+        m_watcher = nullptr;
+    }
+    m_unit = Fleet::instance()->current();
+    m_rebuildTimer.start();
+    if (!m_unit || !m_unit->f_mission)
+        return;
+
+    m_watcher = new QObject(this);
+    auto later = [this]() { m_rebuildTimer.start(); };
+    auto mission = m_unit->f_mission;
+    for (MissionGroup *group : {static_cast<MissionGroup *>(mission->f_wp),
+                                static_cast<MissionGroup *>(mission->f_rw),
+                                static_cast<MissionGroup *>(mission->f_pi)}) {
+        connect(group, &MissionGroup::distanceChanged, m_watcher, later);
+        // items added or removed: those there now are watched
+        // (queued: the watcher is not deleted from its own slot)
+        connect(group, &Fact::sizeChanged, m_watcher, [this]() {
+            QMetaObject::invokeMethod(this, &Map3D::bindUnit, Qt::QueuedConnection);
+        });
+        for (int i = 0; i < group->size(); ++i) {
+            auto item = qobject_cast<MissionItem *>(group->child(i));
+            if (!item)
+                continue;
+            connect(item, &MissionItem::geoPathChanged, m_watcher, later);
+            connect(item, &MissionItem::coordinateChanged, m_watcher, later);
+            connect(item, &MissionItem::selectedChanged, m_watcher, later);
+            if (auto wp = qobject_cast<Waypoint *>(item)) {
+                connect(wp->f_altitude, &Fact::valueChanged, m_watcher, later);
+                connect(wp->f_amsl, &Fact::valueChanged, m_watcher, later);
+                connect(wp, &Waypoint::reachableChanged, m_watcher, later);
+                connect(wp, &Waypoint::warningChanged, m_watcher, later);
+                // the marks of the checks, see rebuild()
+                connect(wp, &Fact::optsChanged, m_watcher, later);
+            }
+            if (auto rw = qobject_cast<Runway *>(item)) {
+                connect(rw, &Runway::endPointChanged, m_watcher, later);
+                connect(rw, &Runway::appPointChanged, m_watcher, later);
+                connect(rw, &Runway::taChanged, m_watcher, later);
+                connect(rw, &Fact::activeChanged, m_watcher, later);
+            }
+        }
+    }
+    if (auto ref = refFact(m_unit))
+        connect(ref, &Fact::valueChanged, m_watcher, later);
+}
+
+void Map3D::rebuild()
+{
+    // nothing is looked at: read when it is
+    if (!show())
+        return;
+
+    QList<Map3DLeg> legs;
+    QList<Map3DRunway> runways;
+    QList<Map3DPoint> points;
+    double ref = qQNaN();
+
+    if (m_unit && m_unit->f_mission) {
+        auto mission = m_unit->f_mission;
+        if (auto f = refFact(m_unit))
+            ref = f->value().toDouble();
+
+        for (int i = 0; i < mission->f_wp->size(); ++i) {
+            auto wp = qobject_cast<Waypoint *>(mission->f_wp->child(i));
+            if (!wp)
+                continue;
+            Map3DLeg leg;
+            leg.path = wp->geoPath().path();
+            // the waypoint itself ends the path, whatever the path is
+            if (leg.path.isEmpty() || leg.path.constLast() != wp->coordinate())
+                leg.path.append(wp->coordinate());
+            leg.altitude = wp->f_altitude->value().toDouble();
+            leg.amsl = wp->f_amsl->value().toBool();
+            leg.title = QString::number(wp->num() + 1);
+            leg.kind = legs.isEmpty() ? 1 : !wp->reachable() ? 2 : wp->warning() ? 3 : 0;
+            leg.index = i;
+            leg.selected = wp->selected();
+            // What the flat map reads of the options of a waypoint (WaypointItem.qml):
+            // "alarm" and "pathColor" are set by the elevation map where the ground is too
+            // close, "denyZone" and "denyPath" by the check of the zones not to fly in
+            const QVariantMap opts = wp->opts();
+            leg.alarm = opts.value("alarm").toBool() || opts.value("denyZone").toBool();
+            if (opts.value("pathColor").isValid())
+                leg.pathColor = QColor(opts.value("pathColor").toString());
+            else if (opts.value("denyPath").toBool())
+                leg.pathColor = QColor(Qt::red);
+            legs.append(leg);
+        }
+        for (int i = 0; i < mission->f_rw->size(); ++i) {
+            auto rw = qobject_cast<Runway *>(mission->f_rw->child(i));
+            if (!rw)
+                continue;
+            Map3DRunway r;
+            r.start = rw->coordinate();
+            r.end = rw->endPoint();
+            r.app = rw->appPoint();
+            r.approach = rw->f_approach->value().toInt();
+            r.taCenter = rw->taCenter();
+            r.taRadius = rw->taRadius();
+            r.taPath = rw->taPath().path();
+            // as the flat map: named by its number, H is for no approach
+            r.title = QString("%1%2").arg(r.approach > 0 ? "" : "H").arg(rw->num() + 1);
+            r.index = i;
+            r.selected = rw->selected();
+            r.active = rw->active();
+            // the way to the circle: of the runway landed on, the one chosen or the only one
+            r.taPathShown = r.active || r.selected || mission->f_rw->size() == 1;
+            runways.append(r);
+        }
+        for (int i = 0; i < mission->f_pi->size(); ++i) {
+            auto poi = qobject_cast<Poi *>(mission->f_pi->child(i));
+            if (!poi)
+                continue;
+            Map3DPoint p;
+            p.coordinate = poi->coordinate();
+            p.title = poi->title();
+            p.index = i;
+            p.selected = poi->selected();
+            points.append(p);
+        }
+    }
+    m_scene->set(legs, runways, points, ref);
+}
+
+MissionGroup *Map3D::group(const QString &kind) const
+{
+    if (!m_unit || !m_unit->f_mission)
+        return nullptr;
+    auto mission = m_unit->f_mission;
+    if (kind == "wp")
+        return mission->f_wp;
+    if (kind == "rw")
+        return mission->f_rw;
+    if (kind == "poi")
+        return mission->f_pi;
+    return nullptr;
+}
+
+MissionItem *Map3D::item(const QString &kind, int index) const
+{
+    // the handles of a runway are the runway
+    const bool handle = kind == "rwe" || kind == "rwa";
+    auto g = group(handle ? QStringLiteral("rw") : kind);
+    if (!g || index < 0 || index >= g->size())
+        return nullptr;
+    return qobject_cast<MissionItem *>(g->child(index));
+}
+
+void Map3D::select(MissionItem *it)
+{
+    // through the mission: the flat map chooses the item too, and lets it go as it does
+    m_unit->f_mission->setSelectedItem(it);
+    if (!it->selected())
+        it->setSelected(true);
+}
+
+void Map3D::itemClicked(const QString &kind, int index)
+{
+    auto it = item(kind, index);
+    if (!it)
+        return;
+    if (it->selected())
+        it->trigger();
+    else
+        select(it);
+}
+
+void Map3D::itemMoved(const QString &kind, int index, const QGeoCoordinate &coordinate)
+{
+    auto it = item(kind, index);
+    if (!it || !coordinate.isValid())
+        return;
+    const QGeoCoordinate c(coordinate.latitude(), coordinate.longitude());
+    auto rw = qobject_cast<Runway *>(it);
+    if (rw && kind == "rwe")
+        rw->setEndPoint(c); // turned and made longer
+    else if (rw && kind == "rwa")
+        rw->setAppPoint(c); // the approach made longer, the circle put to the side
+    else
+        it->setCoordinate(c);
+}
+
+void Map3D::deselectItems()
+{
+    for (const auto &kind : {QStringLiteral("wp"), QStringLiteral("rw"), QStringLiteral("poi")}) {
+        auto g = group(kind);
+        if (!g)
+            continue;
+        for (int i = 0; i < g->size(); ++i) {
+            if (auto it = qobject_cast<MissionItem *>(g->child(i)))
+                it->setSelected(false);
+        }
+    }
+}
