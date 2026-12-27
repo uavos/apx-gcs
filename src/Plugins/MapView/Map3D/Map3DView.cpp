@@ -1,0 +1,1273 @@
+/*
+ * APX Autopilot project <http://docs.uavos.com>
+ *
+ * Copyright (c) 2003-2026, Aliaksei Stratsilatau <sa@uavos.com>
+ * All rights reserved
+ *
+ * This file is part of APX Ground Control.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+#include "Map3DView.h"
+#include "Map3DRenderer.h"
+
+#include <QQuickWindow>
+#include <queue>
+
+using namespace map3d;
+
+namespace {
+
+constexpr double TanY = 0.41421356237; // half of the view is 22.5 deg up and down
+constexpr double FovY = 45;
+
+constexpr double DistanceMin = 20;
+constexpr double DistanceMax = 6000e3;
+constexpr double TiltMax = 85;
+
+constexpr int MaxLeaves = 280;     // tiles drawn
+constexpr double TexelSize = 1.5;  // [px] of the screen a point of the map may take
+
+constexpr int TrackMax = 1500;     // points of the path flown
+constexpr double TrackStep = 20;   // [m] between them
+constexpr double TrackJump = 5000; // [m] farther is another flight
+
+const QColor ColorOutline(0, 0, 0, 215);
+const QColor ColorDrop(255, 255, 255, 235);
+const QColor ColorTrack(255, 92, 244);
+const QColor ColorRunway(255, 255, 255);
+const QColor ColorRunwayActive(0x37, 0x79, 0xC5); // under the runway to land on
+const QColor ColorRunwayAxis(0, 0, 0, 150);
+const QColor ColorTaPath(0xFF, 0x8C, 0x00);
+const QColor ColorTaPathActive(0x1E, 0x50, 0xC8);
+const QColor ColorLegs[] = {
+    QColor(0, 255, 255),  // as planned
+    QColor(0, 200, 0),    // the first
+    QColor(255, 76, 0),   // not reachable
+    QColor(255, 200, 0),  // with a warning
+};
+
+struct LineBuilder
+{
+    QByteArray data;
+
+    void segment(const QVector3D &a, const QVector3D &b, const QColor &c, float width, float dash)
+    {
+        const float color[4] = {c.redF(), c.greenF(), c.blueF(), c.alphaF()};
+        const int at = data.size();
+        data.resize(at + 6 * Map3DView::LineVertexSize);
+        float *p = reinterpret_cast<float *>(data.data() + at);
+        auto vertex = [&](const QVector3D &pos, const QVector3D &other, float side, float dir) {
+            *p++ = pos.x(), *p++ = pos.y(), *p++ = pos.z();
+            *p++ = other.x(), *p++ = other.y(), *p++ = other.z();
+            *p++ = side, *p++ = dir, *p++ = width, *p++ = dash;
+            *p++ = color[0], *p++ = color[1], *p++ = color[2], *p++ = color[3];
+        };
+        vertex(a, b, -1, 1);
+        vertex(a, b, 1, 1);
+        vertex(b, a, -1, -1);
+        vertex(b, a, -1, -1);
+        vertex(a, b, 1, 1);
+        vertex(b, a, 1, -1);
+    }
+    // a line with a dark edge, that is seen over any ground
+    void polyline(const QList<QVector3D> &points, const QColor &color, float width, float edge, float dash = 0)
+    {
+        if (edge > 0) {
+            QColor c = ColorOutline;
+            c.setAlphaF(c.alphaF() * color.alphaF());
+            for (int i = 1; i < points.size(); ++i)
+                segment(points.at(i - 1), points.at(i), c, width + edge * 2, dash);
+        }
+        for (int i = 1; i < points.size(); ++i)
+            segment(points.at(i - 1), points.at(i), color, width, dash);
+    }
+};
+
+struct MeshBuilder
+{
+    QByteArray data;
+
+    void triangle(const QVector3D &a, const QVector3D &b, const QVector3D &c, const QVector3D &n, const QColor &col)
+    {
+        const int at = data.size();
+        data.resize(at + 3 * Map3DView::MeshVertexSize);
+        float *p = reinterpret_cast<float *>(data.data() + at);
+        for (const auto &v : {a, b, c}) {
+            *p++ = v.x(), *p++ = v.y(), *p++ = v.z();
+            *p++ = n.x(), *p++ = n.y(), *p++ = n.z();
+            *p++ = col.redF(), *p++ = col.greenF(), *p++ = col.blueF(), *p++ = col.alphaF();
+        }
+    }
+    // a face that looks away from a point
+    void face(const QVector3D &a, const QVector3D &b, const QVector3D &c, const QVector3D &from, const QColor &col)
+    {
+        QVector3D n = QVector3D::normal(a, b, c);
+        if (QVector3D::dotProduct(n, (a + b + c) / 3 - from) < 0)
+            n = -n;
+        triangle(a, b, c, n, col);
+    }
+    void quad(const QVector3D &a, const QVector3D &b, const QVector3D &c, const QVector3D &d, const QVector3D &from, const QColor &col)
+    {
+        face(a, b, c, from, col);
+        face(a, c, d, from, col);
+    }
+};
+
+// The aircraft: x to the right wing, y to the nose, z up; about 2 units long and wide
+QByteArray aircraftMesh()
+{
+    MeshBuilder m;
+    const QColor body(236, 238, 242);
+    const QColor wing(250, 250, 250);
+    const QColor mark(255, 122, 0);
+    const QColor nose(60, 66, 74);
+
+    // body: a nose cone, a middle and a tail cone around the axis
+    const QVector3D tip(0, 1.15f, 0);
+    const QVector3D tail(0, -1.05f, 0.06f);
+    const float ya = 0.62f, yb = -0.25f, r = 0.15f;
+    const QVector3D ra[4] = {{r, ya, 0}, {0, ya, r}, {-r, ya, 0}, {0, ya, -r * 0.8f}};
+    const QVector3D rb[4] = {{r, yb, 0}, {0, yb, r}, {-r, yb, 0}, {0, yb, -r * 0.8f}};
+    for (int i = 0; i < 4; ++i) {
+        const int j = (i + 1) % 4;
+        m.face(tip, ra[i], ra[j], QVector3D(0, ya, 0), nose);
+        m.quad(ra[i], ra[j], rb[j], rb[i], QVector3D(0, (ya + yb) / 2, 0), body);
+        m.face(tail, rb[i], rb[j], QVector3D(0, yb, 0), body);
+    }
+
+    // wings, with the tips marked; a thin body each, seen from above and from below
+    for (float s : {-1.f, 1.f}) {
+        for (float t : {-1.f, 1.f}) {
+            const float z = 0.03f + t * 0.012f;
+            const QVector3D from(0, 0, 0.03f - t * 10);
+            const QVector3D a(s * 0.10f, 0.42f, z), b(s * 0.10f, -0.12f, z);
+            const QVector3D c(s * 0.85f, -0.10f, z + 0.05f), d(s * 0.85f, 0.22f, z + 0.05f);
+            const QVector3D e(s * 1.10f, -0.09f, z + 0.07f), f(s * 1.10f, 0.13f, z + 0.07f);
+            m.quad(a, b, c, d, from, wing);
+            m.quad(d, c, e, f, from, mark);
+            // tail plane
+            const QVector3D ta(s * 0.04f, -0.72f, z + 0.03f), tb(s * 0.04f, -1.02f, z + 0.03f);
+            const QVector3D tc(s * 0.42f, -1.02f, z + 0.03f), td(s * 0.42f, -0.88f, z + 0.03f);
+            m.quad(ta, tb, tc, td, from, wing);
+        }
+        // fin
+        const QVector3D from(-s * 10, 0, 0);
+        const float x = s * 0.012f;
+        m.quad(QVector3D(x, -0.62f, 0.08f), QVector3D(x, -1.04f, 0.08f),
+               QVector3D(x, -1.08f, 0.48f), QVector3D(x, -0.92f, 0.48f), from, mark);
+    }
+    return m.data;
+}
+
+struct Frustum
+{
+    QVector4D planes[6];
+
+    explicit Frustum(const QMatrix4x4 &m)
+    {
+        const QVector4D r0 = m.row(0), r1 = m.row(1), r2 = m.row(2), r3 = m.row(3);
+        planes[0] = r3 + r0;
+        planes[1] = r3 - r0;
+        planes[2] = r3 + r1;
+        planes[3] = r3 - r1;
+        planes[4] = r3 + r2;
+        planes[5] = r3 - r2;
+    }
+    // some of the box may be in the view
+    bool sees(const QVector3D &lo, const QVector3D &hi) const
+    {
+        for (const auto &p : planes) {
+            const float x = p.x() >= 0 ? hi.x() : lo.x();
+            const float y = p.y() >= 0 ? hi.y() : lo.y();
+            const float z = p.z() >= 0 ? hi.z() : lo.z();
+            if (p.x() * x + p.y() * y + p.z() * z + p.w() < 0)
+                return false;
+        }
+        return true;
+    }
+};
+
+double boxDistance(const QVector3D &p, const QVector3D &lo, const QVector3D &hi)
+{
+    const double dx = qMax(qMax(lo.x() - p.x(), p.x() - hi.x()), 0.f);
+    const double dy = qMax(qMax(lo.y() - p.y(), p.y() - hi.y()), 0.f);
+    const double dz = qMax(qMax(lo.z() - p.z(), p.z() - hi.z()), 0.f);
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+double wrap360(double v)
+{
+    v = std::fmod(v, 360.0);
+    return v < 0 ? v + 360 : v;
+}
+
+} // namespace
+
+Map3DView::Map3DView(QQuickItem *parent)
+    : QQuickRhiItem(parent)
+    , m_terrain(new Map3DTerrain(this))
+{
+    setAcceptedMouseButtons(Qt::AllButtons);
+    setSampleCount(4);
+
+    m_clock.start();
+
+    m_animTimer.setSingleShot(true);
+    m_animTimer.setInterval(15);
+    connect(&m_animTimer, &QTimer::timeout, this, &Map3DView::refresh);
+
+    // the mission is drawn anew as the ground under it gets known
+    m_routeTimer.setSingleShot(true);
+    m_routeTimer.setInterval(300);
+    connect(&m_routeTimer, &QTimer::timeout, this, &Map3DView::rebuildRoute);
+
+    m_settleTimer.setSingleShot(true);
+    m_settleTimer.setInterval(250);
+    connect(&m_settleTimer, &QTimer::timeout, this, [this]() {
+        m_settle = true;
+        refresh();
+    });
+    connect(this, &Map3DView::cameraChanged, &m_settleTimer, qOverload<>(&QTimer::start));
+
+    connect(m_terrain, &Map3DTerrain::tileReady, this, &Map3DView::refresh);
+    connect(m_terrain, &Map3DTerrain::loadingChanged, this, &Map3DView::loadingChanged);
+    connect(m_terrain, &Map3DTerrain::heightsChanged, this, [this]() {
+        if (!m_routeTimer.isActive())
+            m_routeTimer.start();
+        m_settleTimer.start();
+        m_unitDirty = true;
+        refresh();
+    });
+
+    auto &aircraft = m_frame.mesh[Map3DFrame::Aircraft];
+    aircraft.vertices = aircraftMesh();
+    aircraft.revision = 1;
+    aircraft.flat = true;
+}
+
+QQuickRhiItemRenderer *Map3DView::createRenderer()
+{
+    return new Map3DRenderer;
+}
+
+void Map3DView::refresh()
+{
+    polish();
+    update();
+}
+
+void Map3DView::reload()
+{
+    m_terrain->clear();
+    refresh();
+}
+
+void Map3DView::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
+{
+    QQuickRhiItem::geometryChange(newGeometry, oldGeometry);
+    refresh();
+}
+
+void Map3DView::itemChange(ItemChange change, const ItemChangeData &value)
+{
+    QQuickRhiItem::itemChange(change, value);
+    if (change == ItemVisibleHasChanged || change == ItemSceneChange || change == ItemDevicePixelRatioHasChanged)
+        refresh();
+}
+
+// ---- settings
+
+void Map3DView::setTileLoader(QObject *v)
+{
+    if (m_terrain->loader() == v)
+        return;
+    m_terrain->setLoader(v);
+    emit tileLoaderChanged();
+    refresh();
+}
+
+void Map3DView::setScene(QObject *v)
+{
+    auto scene = qobject_cast<Map3DScene *>(v);
+    if (m_scene == scene)
+        return;
+    if (m_scene)
+        m_scene->disconnect(this);
+    m_scene = scene;
+    if (m_scene)
+        connect(m_scene, &Map3DScene::changed, this, &Map3DView::rebuildRoute);
+    emit sceneChanged();
+    rebuildRoute();
+}
+
+void Map3DView::setCachePath(const QString &v)
+{
+    if (m_cachePath == v)
+        return;
+    m_cachePath = v;
+    m_terrain->setCachePath(v);
+    emit cachePathChanged();
+}
+
+void Map3DView::setOffline(bool v)
+{
+    if (m_offline == v)
+        return;
+    m_offline = v;
+    m_terrain->setOffline(v);
+    emit offlineChanged();
+}
+
+void Map3DView::setRelief(bool v)
+{
+    if (m_terrain->relief() == v)
+        return;
+    m_terrain->setRelief(v);
+    m_targetValid = false;
+    emit reliefChanged();
+    refresh();
+}
+
+void Map3DView::setExaggeration(double v)
+{
+    v = qBound(1.0, v, 5.0);
+    if (m_exaggeration == v)
+        return;
+    m_exaggeration = v;
+    emit exaggerationChanged();
+    refresh();
+}
+
+// ---- camera
+
+QGeoCoordinate Map3DView::center() const
+{
+    return QGeoCoordinate(mercLat(m_ty), mercLon(m_tx));
+}
+
+void Map3DView::clampCamera()
+{
+    const double half = WorldSize / 2;
+    m_tx = qBound(-half, m_tx, half);
+    m_ty = qBound(-half * 0.98, m_ty, half * 0.98);
+    m_distance = qBound(DistanceMin, m_distance, DistanceMax);
+    m_tilt = qBound(0.0, m_tilt, TiltMax);
+    m_bearing = wrap360(m_bearing);
+}
+
+void Map3DView::setCenter(const QGeoCoordinate &v)
+{
+    if (!v.isValid())
+        return;
+    m_tx = mercX(v.longitude());
+    m_ty = mercY(v.latitude());
+    m_targetValid = false;
+    clampCamera();
+    emit cameraChanged();
+    refresh();
+}
+
+void Map3DView::setDistance(double v)
+{
+    if (!std::isfinite(v) || m_distance == v)
+        return;
+    m_distance = v;
+    clampCamera();
+    emit cameraChanged();
+    refresh();
+}
+
+void Map3DView::setBearing(double v)
+{
+    if (!std::isfinite(v) || m_bearing == v)
+        return;
+    m_bearing = v;
+    clampCamera();
+    emit cameraChanged();
+    refresh();
+}
+
+void Map3DView::setTilt(double v)
+{
+    if (!std::isfinite(v) || m_tilt == v)
+        return;
+    m_tilt = v;
+    clampCamera();
+    emit cameraChanged();
+    refresh();
+}
+
+void Map3DView::setFollow(int v)
+{
+    v = qBound(0, v, 2);
+    if (m_follow == v)
+        return;
+    m_follow = v;
+    if (!m_follow)
+        m_targetValid = true; // goes on from the height of the aircraft
+    emit followChanged();
+    refresh();
+}
+
+// the flat map shows 156543 m in a pixel at the equator at zoom 0, and half of it with every zoom
+static double metersPerPixel(double lat, double zoom)
+{
+    return 156543.03392 * std::cos(qDegreesToRadians(lat)) / std::pow(2.0, zoom);
+}
+
+void Map3DView::setView(const QGeoCoordinate &center, double zoomLevel, double bearing)
+{
+    if (!center.isValid())
+        return;
+    m_tx = mercX(center.longitude());
+    m_ty = mercY(center.latitude());
+    m_targetValid = false;
+    const double h = height() > 1 ? height() : 600;
+    m_distance = metersPerPixel(center.latitude(), zoomLevel) * h / (2 * TanY);
+    m_bearing = bearing;
+    clampCamera();
+    emit cameraChanged();
+    refresh();
+}
+
+double Map3DView::zoomLevel() const
+{
+    const double h = height() > 1 ? height() : 600;
+    const double mpp = m_distance * 2 * TanY / h;
+    return std::log2(metersPerPixel(mercLat(m_ty), 0) / mpp);
+}
+
+// ---- aircraft
+
+void Map3DView::setUnitCoordinate(const QGeoCoordinate &v)
+{
+    if (m_unitCoordinate == v)
+        return;
+    m_unitCoordinate = v;
+    trackUnit();
+    emit unitChanged();
+}
+
+void Map3DView::setUnitHmsl(double v)
+{
+    if (m_unitHmsl == v)
+        return;
+    m_unitHmsl = v;
+    trackUnit();
+    emit unitChanged();
+}
+
+void Map3DView::setUnitRoll(double v)
+{
+    if (m_unitRoll == v)
+        return;
+    m_unitRoll = v;
+    emit unitChanged();
+    refresh();
+}
+
+void Map3DView::setUnitPitch(double v)
+{
+    if (m_unitPitch == v)
+        return;
+    m_unitPitch = v;
+    emit unitChanged();
+    refresh();
+}
+
+void Map3DView::setUnitYaw(double v)
+{
+    if (m_unitYaw == v)
+        return;
+    m_unitYaw = v;
+    emit unitChanged();
+    refresh();
+}
+
+void Map3DView::setUnitVisible(bool v)
+{
+    if (m_unitVisible == v)
+        return;
+    m_unitVisible = v;
+    trackUnit();
+    emit unitChanged();
+}
+
+void Map3DView::setTrack(bool v)
+{
+    if (m_track == v)
+        return;
+    m_track = v;
+    if (!v)
+        m_trackPoints.clear();
+    m_unitDirty = true;
+    emit trackChanged();
+    refresh();
+}
+
+void Map3DView::clearTrack()
+{
+    m_trackPoints.clear();
+    m_unitDirty = true;
+    refresh();
+}
+
+// the aircraft is not drawn under the ground, whatever its height is told to be
+double Map3DView::unitHeight()
+{
+    double h = std::isfinite(m_unitHmsl) ? m_unitHmsl : 0;
+    float g;
+    if (m_terrain->height(m_unitX, m_unitY, &g, true))
+        h = qMax<double>(h, g + 0.5);
+    return h;
+}
+
+void Map3DView::trackUnit()
+{
+    m_unitDirty = true;
+    refresh();
+    if (!m_unitVisible || !m_unitCoordinate.isValid())
+        return;
+    m_unitX = mercX(m_unitCoordinate.longitude());
+    m_unitY = mercY(m_unitCoordinate.latitude());
+    if (!m_track)
+        return;
+
+    const float h = unitHeight();
+    if (!m_trackPoints.isEmpty()) {
+        const auto &p = m_trackPoints.constLast();
+        const double k = mercScale(m_unitY);
+        const double dx = (m_unitX - p.x) * k, dy = (m_unitY - p.y) * k, dh = h - p.h;
+        const double d = std::sqrt(dx * dx + dy * dy + dh * dh);
+        if (d > TrackJump)
+            m_trackPoints.clear();
+        else if (d < TrackStep)
+            return;
+    }
+    float g;
+    const bool known = m_terrain->height(m_unitX, m_unitY, &g);
+    m_trackPoints.append({m_unitX, m_unitY, h, known ? g : (float) qQNaN()});
+    if (m_trackPoints.size() > TrackMax)
+        m_trackPoints.remove(0, TrackMax / 5);
+}
+
+// the path flown with its shadow and a curtain down to the ground, the height of the aircraft
+void Map3DView::rebuildUnit()
+{
+    m_unitDirty = false;
+    LineBuilder lines;
+    MeshBuilder curtain;
+
+    if (m_unitVisible && m_unitCoordinate.isValid()) {
+        const float h = unitHeight();
+        float g;
+        const bool known = m_terrain->height(m_unitX, m_unitY, &g);
+
+        struct P
+        {
+            QVector3D top;
+            float ground;
+        };
+        QList<P> pts;
+        pts.reserve(m_trackPoints.size() + 1);
+        for (auto &p : m_trackPoints) {
+            // the ground may get known after the point was flown over
+            float pg;
+            if (std::isnan(p.ground) && m_terrain->height(p.x, p.y, &pg, true))
+                p.ground = pg;
+            pts.append({QVector3D(p.x - m_unitX, p.y - m_unitY, p.h), p.ground});
+        }
+        pts.append({QVector3D(0, 0, h), known ? g : (float) qQNaN()});
+
+        if (m_track && pts.size() > 1) {
+            QColor veil = ColorTrack;
+            veil.setAlphaF(0.22f);
+            const QColor shadow(0, 0, 0, 150);
+            QList<QVector3D> line;
+            for (int i = 0; i < pts.size(); ++i) {
+                line.append(pts.at(i).top);
+                if (i == 0)
+                    continue;
+                const auto &a = pts.at(i - 1);
+                const auto &b = pts.at(i);
+                if (std::isnan(a.ground) || std::isnan(b.ground))
+                    continue;
+                const QVector3D ag(a.top.x(), a.top.y(), a.ground + 1);
+                const QVector3D bg(b.top.x(), b.top.y(), b.ground + 1);
+                const QVector3D n(0, 0, 1);
+                curtain.triangle(a.top, b.top, bg, n, veil);
+                curtain.triangle(a.top, bg, ag, n, veil);
+                lines.segment(ag, bg, shadow, 3, 0);
+            }
+            lines.polyline(line, ColorTrack, 3.5f, 1.5f);
+        }
+        // how high the aircraft is
+        if (known && h > g + 2)
+            lines.polyline({QVector3D(0, 0, g), QVector3D(0, 0, h)}, ColorDrop, 1.5f, 1, 7);
+    }
+
+    auto &l = m_frame.lines[Map3DFrame::Unit];
+    l.vertices = lines.data;
+    ++l.revision;
+    auto &m = m_frame.mesh[Map3DFrame::Curtain];
+    m.vertices = curtain.data;
+    ++m.revision;
+}
+
+// ---- mission
+
+void Map3DView::rebuildRoute()
+{
+    LineBuilder under, over;
+    QVariantList labels;
+
+    bool anchored = false;
+    auto point = [&](const QGeoCoordinate &c, double h) {
+        const double mx = mercX(c.longitude()), my = mercY(c.latitude());
+        if (!anchored) {
+            m_routeX = mx;
+            m_routeY = my;
+            anchored = true;
+        }
+        return QVector3D(mx - m_routeX, my - m_routeY, h);
+    };
+    auto ground = [this](const QGeoCoordinate &c, double *h) {
+        float g = 0;
+        const bool ok = m_terrain->height(mercX(c.longitude()), mercY(c.latitude()), &g, true);
+        *h = g;
+        return ok;
+    };
+    auto label = [&labels](const QGeoCoordinate &c, double h, const QString &title, const QString &kind, int index, bool selected) {
+        QVariantMap m;
+        m["lat"] = c.latitude();
+        m["lon"] = c.longitude();
+        m["hmsl"] = h;
+        m["title"] = title;
+        m["kind"] = kind;
+        m["index"] = index;
+        m["selected"] = selected;
+        labels.append(m);
+    };
+
+    if (m_scene) {
+        // The height of the home: as the aircraft tells it. When it does not,
+        // the mission is put on the ground where it starts
+        double ref = m_scene->refHmsl;
+        if (!std::isfinite(ref) || ref == 0) {
+            ref = 0;
+            if (!m_scene->runways.isEmpty())
+                ground(m_scene->runways.first().start, &ref);
+            else if (!m_scene->legs.isEmpty() && !m_scene->legs.first().path.isEmpty())
+                ground(m_scene->legs.first().path.first(), &ref);
+        }
+        // a line laid on the ground from one place to another, in pieces
+        auto laid = [&](const QGeoCoordinate &a, const QGeoCoordinate &b, double lift) {
+            const double len = a.distanceTo(b);
+            const double az = a.azimuthTo(b);
+            const int n = qBound(1, int(len / 100), 40);
+            QList<QVector3D> pts;
+            for (int i = 0; i <= n; ++i) {
+                const auto c = i == 0 ? a : i == n ? b : a.atDistanceAndAzimuth(len * i / n, az);
+                double g;
+                if (!ground(c, &g))
+                    g = ref;
+                pts.append(point(c, g + lift));
+            }
+            return pts;
+        };
+
+        for (const auto &rw : std::as_const(m_scene->runways)) {
+            if (!rw.start.isValid() || !rw.end.isValid())
+                continue;
+            // as the flat map draws it: white with a dark axis, blue around the one to land on
+            const auto pts = laid(rw.start, rw.end, 1.5);
+            if (rw.active)
+                under.polyline(pts, ColorRunwayActive, 11, 0);
+            over.polyline(pts, ColorRunway, 5, 1.5f);
+            over.polyline(pts, ColorRunwayAxis, 1.5f, 0);
+            label(rw.start, pts.first().z(), rw.title, "rw", rw.index, rw.selected);
+
+            // the approach with its handle, the end of the runway with its own: dragged, they
+            // make the approach longer and turn the runway
+            if (rw.app.isValid()) {
+                QList<QVector3D> app{pts.first()};
+                if (rw.approach > 0) {
+                    app = laid(rw.app, rw.start, 1.5);
+                    over.polyline(app, ColorRunway, 1.5f, 1);
+                }
+                label(rw.app, app.first().z(), QString(), "rwa", rw.index, rw.selected);
+                auto m = labels.takeLast().toMap();
+                m["approach"] = rw.approach;
+                labels.append(m);
+            }
+            label(rw.end, pts.last().z(), rw.title, "rwe", rw.index, rw.selected);
+
+            // the circle flown before the approach
+            if (rw.taCenter.isValid() && rw.taRadius > 0 && (rw.approach > 0 || rw.selected)) {
+                constexpr int n = 72;
+                QList<QVector3D> ring;
+                for (int i = 0; i <= n; ++i) {
+                    const auto c = rw.taCenter.atDistanceAndAzimuth(rw.taRadius, 360.0 * (i % n) / n);
+                    double g;
+                    if (!ground(c, &g))
+                        g = ref;
+                    ring.append(point(c, g + 1.5));
+                }
+                over.polyline(ring, ColorRunway, rw.active ? 2.5f : 1.5f, 1);
+            }
+        }
+
+        double prev = qQNaN();
+        for (const auto &leg : std::as_const(m_scene->legs)) {
+            if (leg.path.isEmpty())
+                continue;
+            const auto &wp = leg.path.constLast();
+            const double end = leg.amsl ? leg.altitude : ref + leg.altitude;
+            // the first leg climbs from the ground
+            double start = prev;
+            if (!std::isfinite(start)) {
+                if (leg.path.size() < 2 || !ground(leg.path.constFirst(), &start))
+                    start = end;
+            }
+            prev = end;
+
+            // heights along the path, by the distance flown
+            QList<double> dist;
+            double total = 0;
+            for (int i = 0; i < leg.path.size(); ++i) {
+                if (i > 0)
+                    total += leg.path.at(i - 1).distanceTo(leg.path.at(i));
+                dist.append(total);
+            }
+            QList<QVector3D> pts;
+            for (int i = 0; i < leg.path.size(); ++i) {
+                const double f = total > 0 ? dist.at(i) / total : 1;
+                pts.append(point(leg.path.at(i), start + (end - start) * f));
+            }
+            over.polyline(pts, leg.pathColor.isValid() ? leg.pathColor : ColorLegs[qBound(0, leg.kind, 3)], 4, 1.5f);
+
+            // how high the waypoint is over the ground
+            double g;
+            if (ground(wp, &g) && end > g + 2)
+                under.polyline({point(wp, g), point(wp, end)}, ColorDrop, 1.5f, 1, 7);
+            label(wp, end, leg.title, "wp", leg.index, leg.selected);
+            if (leg.alarm) {
+                auto m = labels.takeLast().toMap();
+                m["alarm"] = true;
+                labels.append(m);
+            }
+        }
+
+        // The way from the last waypoint to the circle of a runway: at the altitude
+        // of the waypoint, dashed as it is only estimated
+        for (const auto &rw : std::as_const(m_scene->runways)) {
+            if (!rw.taPathShown || rw.taPath.size() < 2)
+                continue;
+            const auto &to = rw.taPath.constLast();
+            double g;
+            if (!ground(to, &g))
+                g = ref;
+            const double h = std::isfinite(prev) ? qMax(prev, g) : g + 1.5;
+            QList<QVector3D> pts;
+            for (const auto &c : rw.taPath)
+                pts.append(point(c, h));
+            over.polyline(pts, rw.active ? ColorTaPathActive : ColorTaPath, 3, 1, 12);
+            if (h > g + 2)
+                under.polyline({point(to, g), point(to, h)}, ColorDrop, 1.5f, 1, 7);
+        }
+
+        for (const auto &p : std::as_const(m_scene->points)) {
+            if (!p.coordinate.isValid())
+                continue;
+            double g;
+            if (!ground(p.coordinate, &g))
+                g = ref;
+            label(p.coordinate, g, p.title, "poi", p.index, p.selected);
+        }
+    }
+
+    auto &l = m_frame.lines[Map3DFrame::Route];
+    l.vertices = under.data + over.data;
+    ++l.revision;
+    if (labels != m_labels) {
+        m_labels = labels;
+        emit labelsChanged();
+    }
+    refresh();
+}
+
+QGeoCoordinate Map3DView::coordinateAt(double x, double y)
+{
+    double mx, my, h;
+    if (!pick(QPointF(x, y), &mx, &my, &h))
+        return QGeoCoordinate();
+    return QGeoCoordinate(mercLat(my), mercLon(mx), h / m_frame.heightScale);
+}
+
+QGeoCoordinate Map3DView::coordinateAtLevel(double x, double y, double hmsl)
+{
+    double mx, my;
+    if (m_farPlane <= 0 || !pickLevel(QPointF(x, y), hmsl * m_frame.heightScale, &mx, &my))
+        return QGeoCoordinate();
+    return QGeoCoordinate(mercLat(my), mercLon(mx));
+}
+
+double Map3DView::groundHeight(double lat, double lon)
+{
+    float g;
+    if (!m_terrain->height(mercX(lon), mercY(lat), &g, true))
+        return qQNaN();
+    return g;
+}
+
+// ---- frame
+
+void Map3DView::updatePolish()
+{
+    if (width() < 2 || height() < 2 || !isVisible() || !window())
+        return;
+    prepare();
+}
+
+void Map3DView::prepare()
+{
+    const qint64 now = m_clock.elapsed();
+    const double dt = qBound(0.0, (now - m_frameTime) / 1000.0, 0.2);
+    m_frameTime = now;
+    bool moving = false;
+
+    m_terrain->frameBegin();
+
+    // the point looked at
+    const bool following = m_follow && m_unitVisible && m_unitCoordinate.isValid();
+    if (following) {
+        m_tx = m_unitX;
+        m_ty = m_unitY;
+        m_targetH = unitHeight();
+        m_targetValid = true;
+        if (m_follow == 2) {
+            // from behind: turned as the aircraft is, without haste
+            double d = wrap360(m_unitYaw - m_bearing);
+            if (d > 180)
+                d -= 360;
+            if (std::abs(d) < 0.1) {
+                m_bearing = wrap360(m_unitYaw);
+            } else {
+                m_bearing = wrap360(m_bearing + d * qMin(1.0, dt * 3));
+                moving = true;
+            }
+        }
+    } else {
+        float g;
+        if (!m_targetValid && m_terrain->height(m_tx, m_ty, &g, true)) {
+            // a new place: looked at on its ground
+            m_targetH = g;
+            m_targetValid = true;
+        } else if (m_settle && m_drag == None) {
+            settle();
+        }
+    }
+    m_settle = false;
+
+    const double k = mercScale(m_ty);
+    const double ex = m_exaggeration;
+    const double aspect = width() / height();
+
+    // camera
+    const double br = qDegreesToRadians(m_bearing), tr = qDegreesToRadians(m_tilt);
+    const QVector3D target(0, 0, m_targetH * ex);
+    const QVector3D back(-std::sin(br) * std::sin(tr), -std::cos(br) * std::sin(tr), std::cos(tr));
+    const QVector3D upward(std::sin(br) * std::cos(tr), std::cos(br) * std::cos(tr), std::sin(tr));
+    QVector3D eye = target + back * m_distance;
+    // not under the ground
+    float ge;
+    if (m_terrain->height(m_tx + eye.x() / k, m_ty + eye.y() / k, &ge)) {
+        const float low = ge * ex + qMax(2.0, m_distance * 0.02);
+        if (eye.z() < low)
+            eye.setZ(low);
+    }
+    const double range = (eye - target).length();
+    const double nearPlane = qBound(0.5, range * 0.02, 2000.0);
+    const double farPlane = qBound(60e3, range * 40, 9000e3);
+
+    QMatrix4x4 view;
+    view.lookAt(eye, target, upward);
+    QMatrix4x4 proj;
+    proj.perspective(FovY, aspect, nearPlane, farPlane);
+    QMatrix4x4 heights;
+    heights.scale(1, 1, ex);
+
+    const QVector3D forward = (target - eye).normalized();
+    const QVector3D right = QVector3D::crossProduct(forward, upward).normalized();
+    const QVector3D up = QVector3D::crossProduct(right, forward);
+
+    m_frame.viewProjFlat = proj * view;
+    m_frame.viewProj = m_frame.viewProjFlat * heights;
+    m_frame.forward = forward;
+    m_frame.right = right * (TanY * aspect);
+    m_frame.up = up * TanY;
+    m_frame.nearPlane = nearPlane;
+    m_frame.fog = 2.0 / farPlane;
+    m_frame.heightScale = ex;
+    m_eye = eye;
+    m_farPlane = farPlane;
+    m_scale = k;
+
+    // The ground: tiles as fine as the screen shows them. From a few tiles that have all
+    // that is seen, the tile that looks the coarsest is replaced with its four parts,
+    // while that makes a difference and there are not too many
+    struct Node
+    {
+        TilePtr tile;
+        float x, y, size;
+        int child[4];
+        bool split;
+        int bare; // tiles without a picture in a row, up from this one
+    };
+    QList<Node> nodes;
+    nodes.reserve(MaxLeaves * 2);
+    std::priority_queue<std::pair<double, int>> queue;
+    const Frustum frustum(m_frame.viewProjFlat);
+    const double pxAngle = 2 * TanY / (height() * window()->effectiveDevicePixelRatio());
+
+    auto add = [&](const TileId &id, float hmin, float hmax, int bare) {
+        const double s = id.size() * k;
+        const double x0 = (id.west() - m_tx) * k;
+        const double y1 = (id.north() - m_ty) * k;
+        QVector3D lo(x0, y1 - s, hmin * ex), hi(x0 + s, y1, hmax * ex);
+        if (!frustum.sees(lo, hi))
+            return -1;
+        Node n;
+        // the coarser are loaded first, of the same the closer
+        n.tile = m_terrain->tile(id, id.z * 1e8 + boxDistance(eye, lo, hi));
+        if (n.tile->ready) {
+            lo.setZ(n.tile->hmin * ex);
+            hi.setZ(n.tile->hmax * ex);
+        }
+        n.x = x0;
+        n.y = y1;
+        n.size = s;
+        n.split = false;
+        n.bare = n.tile->ready && n.tile->picture ? 0 : bare + 1;
+        std::fill(std::begin(n.child), std::end(n.child), -1);
+        const double dist = qMax(boxDistance(eye, lo, hi), nearPlane);
+        const double texel = (s / 256) / (dist * pxAngle);
+        nodes.append(n);
+        queue.push({texel, (int) nodes.size() - 1});
+        return (int) nodes.size() - 1;
+    };
+
+    QList<int> roots;
+    {
+        const int z0 = qBound(0,
+                              (int) std::floor(std::log2(WorldSize * k / (2 * farPlane))),
+                              (int) Map3DTerrain::MaxZoom);
+        const double ex0 = m_tx + eye.x() / k, ey0 = m_ty + eye.y() / k;
+        const TileId a = TileId::at(z0, ex0 - farPlane / k, ey0 + farPlane / k);
+        const TileId b = TileId::at(z0, ex0 + farPlane / k, ey0 - farPlane / k);
+        for (int y = a.y; y <= b.y; ++y) {
+            for (int x = a.x; x <= b.x; ++x) {
+                const int i = add(TileId(z0, x, y), -500, 9000, 0);
+                if (i >= 0)
+                    roots.append(i);
+            }
+        }
+    }
+    int leaves = roots.size();
+    while (!queue.empty()) {
+        const auto [texel, i] = queue.top();
+        queue.pop();
+        if (texel <= TexelSize)
+            break;
+        // parts are asked when the tile is there: drawn in its place when all of them are
+        const TilePtr tile = nodes.at(i).tile;
+        if (!tile->ready || tile->id.z >= Map3DTerrain::MaxZoom)
+            continue;
+        // where the map gives no pictures a few zooms down, it has none closer
+        if (nodes.at(i).bare > 3)
+            continue;
+        if (leaves + 3 > MaxLeaves)
+            break;
+        --leaves;
+        for (int c = 0; c < 4; ++c) {
+            const int ci = add(tile->id.child(c), tile->hmin, tile->hmax, nodes.at(i).bare);
+            nodes[i].child[c] = ci;
+            if (ci >= 0)
+                ++leaves;
+        }
+        nodes[i].split = true;
+    }
+
+    m_frame.tiles.clear();
+    std::function<void(int)> draw = [&](int i) {
+        const Node &n = nodes.at(i);
+        if (n.split) {
+            // a picture is not given up for a closer look without one
+            bool parts = true, pictures = true;
+            for (int c : n.child) {
+                if (c < 0)
+                    continue;
+                parts &= nodes.at(c).tile->ready;
+                pictures &= nodes.at(c).tile->picture;
+            }
+            if (parts && (pictures || !n.tile->picture)) {
+                for (int c : n.child) {
+                    if (c >= 0)
+                        draw(c);
+                }
+                return;
+            }
+        }
+        if (n.tile->ready)
+            m_frame.tiles.append({n.tile, n.x, n.y, n.size});
+    };
+    for (int i : std::as_const(roots))
+        draw(i);
+
+    m_terrain->frameEnd();
+    m_dropped.append(m_terrain->takeDropped());
+
+    // mission and aircraft
+    if (m_unitDirty)
+        rebuildUnit();
+
+    auto place = [&](double mx, double my) {
+        QMatrix4x4 m;
+        m.translate((mx - m_tx) * k, (my - m_ty) * k, 0);
+        m.scale(k, k, 1);
+        return m;
+    };
+    m_frame.lines[Map3DFrame::Route].model = place(m_routeX, m_routeY);
+    m_frame.lines[Map3DFrame::Unit].model = place(m_unitX, m_unitY);
+    auto &curtain = m_frame.mesh[Map3DFrame::Curtain];
+    curtain.model = place(m_unitX, m_unitY);
+    curtain.visible = !curtain.vertices.isEmpty();
+
+    auto &aircraft = m_frame.mesh[Map3DFrame::Aircraft];
+    aircraft.visible = m_unitVisible && m_unitCoordinate.isValid();
+    if (aircraft.visible) {
+        const QVector3D pos((m_unitX - m_tx) * k, (m_unitY - m_ty) * k, unitHeight() * ex);
+        // not smaller on the screen than it can be made out
+        const double size = qMax(1.5, 84 * (pos - eye).length() * 2 * TanY / height() / 2.2);
+        QMatrix4x4 m;
+        m.translate(pos);
+        m.rotate(-m_unitYaw, 0, 0, 1);
+        m.rotate(m_unitPitch, 1, 0, 0);
+        m.rotate(m_unitRoll, 0, 1, 0);
+        m.scale(size);
+        aircraft.model = m;
+    }
+
+    if (m_frame.viewProj != m_lastViewProj || m_tx != m_frameTx || m_ty != m_frameTy) {
+        m_lastViewProj = m_frame.viewProj;
+        m_frameTx = m_tx;
+        m_frameTy = m_ty;
+        ++m_revision;
+        emit revisionChanged();
+    }
+    m_frameDistance = m_distance;
+    m_frameTargetH = m_targetH;
+
+    if (moving)
+        m_animTimer.start();
+}
+
+void Map3DView::settle()
+{
+    // of the frame drawn last, when nothing was changed since
+    if (!m_targetValid || m_farPlane <= 0 || m_tx != m_frameTx || m_ty != m_frameTy
+        || m_distance != m_frameDistance || m_targetH != m_frameTargetH)
+        return;
+    double mx, my, h;
+    if (!pick(QPointF(width() / 2, height() / 2), &mx, &my, &h))
+        return;
+    const QVector3D p((mx - m_frameTx) * m_scale, (my - m_frameTy) * m_scale, h);
+    const double d = (p - m_eye).length();
+    if (d < DistanceMin || d > DistanceMax)
+        return;
+    m_tx = mx;
+    m_ty = my;
+    m_targetH = h / m_frame.heightScale;
+    m_distance = d;
+    emit cameraChanged();
+}
+
+QVector3D Map3DView::project(double lat, double lon, double hmsl) const
+{
+    const QVector4D p((mercX(lon) - m_frameTx) * m_scale, (mercY(lat) - m_frameTy) * m_scale, hmsl, 1);
+    const QVector4D c = m_lastViewProj * p;
+    if (c.w() < m_frame.nearPlane)
+        return QVector3D(0, 0, -1);
+    return QVector3D((c.x() / c.w() * 0.5f + 0.5f) * width(), (0.5f - c.y() / c.w() * 0.5f) * height(), c.w());
+}
+
+// ---- mouse
+
+QVector3D Map3DView::ray(const QPointF &pos) const
+{
+    const float nx = 2 * pos.x() / width() - 1;
+    const float ny = 1 - 2 * pos.y() / height();
+    return (m_frame.forward + m_frame.right * nx + m_frame.up * ny).normalized();
+}
+
+bool Map3DView::pickLevel(const QPointF &pos, double h, double *mx, double *my) const
+{
+    const QVector3D d = ray(pos);
+    if (d.z() > -1e-3f)
+        return false;
+    const double t = (h - m_eye.z()) / d.z();
+    if (t <= 0 || t > m_farPlane)
+        return false;
+    *mx = m_frameTx + (m_eye.x() + d.x() * t) / m_scale;
+    *my = m_frameTy + (m_eye.y() + d.y() * t) / m_scale;
+    return true;
+}
+
+bool Map3DView::pick(const QPointF &pos, double *mx, double *my, double *h)
+{
+    if (m_farPlane <= 0)
+        return false;
+    const QVector3D d = ray(pos);
+    const double ex = m_frame.heightScale;
+    double level = 0;
+    // how high the ray is over the ground, at a distance along it
+    auto above = [&](double t) {
+        const QVector3D p = m_eye + d * t;
+        float g;
+        level = m_targetH * ex;
+        if (m_terrain->height(m_frameTx + p.x() / m_scale, m_frameTy + p.y() / m_scale, &g))
+            level = g * ex;
+        return p.z() - level;
+    };
+    const double t0 = m_frame.nearPlane;
+    if (above(t0) > 0) {
+        // steps grow with the distance, the crossing is then closed in on
+        constexpr int steps = 96;
+        double before = t0;
+        for (int i = 1; i <= steps; ++i) {
+            const double t = t0 * std::pow(m_farPlane / t0, (double) i / steps);
+            if (above(t) > 0) {
+                before = t;
+                continue;
+            }
+            double a = before, b = t;
+            for (int j = 0; j < 12; ++j) {
+                const double m = (a + b) / 2;
+                if (above(m) > 0)
+                    a = m;
+                else
+                    b = m;
+            }
+            above(b);
+            const QVector3D p = m_eye + d * b;
+            *mx = m_frameTx + p.x() / m_scale;
+            *my = m_frameTy + p.y() / m_scale;
+            *h = level;
+            return true;
+        }
+        return false;
+    }
+    *h = m_targetH * ex;
+    return pickLevel(pos, *h, mx, my);
+}
+
+void Map3DView::mousePressEvent(QMouseEvent *event)
+{
+    m_dragPos = m_pressPos = event->position();
+    m_pressButton = event->button();
+    m_dragged = false;
+    const bool turn = event->button() != Qt::LeftButton
+                      || (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier));
+    m_drag = turn ? Rotate : Pan;
+    if (m_drag == Pan)
+        m_grabbed = pick(m_dragPos, &m_grabX, &m_grabY, &m_grabH);
+    forceActiveFocus();
+    event->accept();
+}
+
+void Map3DView::mouseMoveEvent(QMouseEvent *event)
+{
+    const QPointF pos = event->position();
+    event->accept();
+    // a click is not a drag: the view stays until the cursor is moved for sure
+    if (!m_dragged) {
+        if ((pos - m_pressPos).manhattanLength() < 6)
+            return;
+        m_dragged = true;
+        m_dragPos = pos;
+    }
+    const QPointF d = pos - m_dragPos;
+    m_dragPos = pos;
+    if (m_drag == Pan) {
+        // the point of the ground taken stays under the cursor
+        double x, y;
+        if (m_grabbed && pickLevel(pos, m_grabH, &x, &y)) {
+            if (m_follow)
+                setFollow(0);
+            m_tx = m_frameTx + (m_grabX - x);
+            m_ty = m_frameTy + (m_grabY - y);
+            clampCamera();
+            emit cameraChanged();
+            refresh();
+        }
+    } else if (m_drag == Rotate) {
+        m_bearing += d.x() * 0.3;
+        m_tilt -= d.y() * 0.3;
+        clampCamera();
+        emit cameraChanged();
+        refresh();
+    }
+}
+
+void Map3DView::mouseReleaseEvent(QMouseEvent *event)
+{
+    const bool click = m_drag != None && !m_dragged && event->button() == m_pressButton;
+    m_drag = None;
+    event->accept();
+    if (!click)
+        return;
+    // told with the place on the ground, as the flat map tells its clicks
+    // (not valid over the sky: something drawn there may still be clicked)
+    const QGeoCoordinate c = coordinateAt(m_pressPos.x(), m_pressPos.y());
+    const QGeoCoordinate flat = c.isValid() ? QGeoCoordinate(c.latitude(), c.longitude()) : QGeoCoordinate();
+    if (m_pressButton == Qt::LeftButton)
+        emit clicked(flat, m_pressPos);
+    else if (m_pressButton == Qt::RightButton)
+        emit menuRequested(flat, m_pressPos);
+}
+
+void Map3DView::mouseUngrabEvent()
+{
+    m_drag = None;
+}
+
+void Map3DView::wheelEvent(QWheelEvent *event)
+{
+    const double f = std::pow(0.9985, event->angleDelta().y());
+    m_distance = qBound(DistanceMin, m_distance * f, DistanceMax);
+    // closer to what is under the cursor, not to the middle of the view
+    double x, y, h;
+    if (!m_follow && pick(event->position(), &x, &y, &h)) {
+        const double s = m_distance / m_frameDistance;
+        const double ex = m_frame.heightScale;
+        m_tx = x + (m_frameTx - x) * s;
+        m_ty = y + (m_frameTy - y) * s;
+        m_targetH = (h + (m_frameTargetH * ex - h) * s) / ex;
+    }
+    clampCamera();
+    emit cameraChanged();
+    refresh();
+    event->accept();
+}

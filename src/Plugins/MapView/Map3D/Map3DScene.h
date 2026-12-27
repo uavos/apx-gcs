@@ -1,0 +1,95 @@
+/*
+ * APX Autopilot project <http://docs.uavos.com>
+ *
+ * Copyright (c) 2003-2026, Aliaksei Stratsilatau <sa@uavos.com>
+ * All rights reserved
+ *
+ * This file is part of APX Ground Control.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+#pragma once
+
+#include <QColor>
+#include <QGeoCoordinate>
+#include <QtCore>
+
+// What of the mission is drawn in the 3D view. Filled by the plugin, read by the views.
+struct Map3DLeg
+{
+    QList<QGeoCoordinate> path; // from the waypoint before (or the start) to the waypoint
+    double altitude{};          // of the waypoint [m]
+    bool amsl{};                // altitude is above the sea, else above the home
+    QString title;
+    int kind{}; // 0: as planned, 1: the first, 2: not reachable, 3: with a warning
+    int index{}; // of the waypoint in the mission
+    bool selected{};
+    // Marks put on the waypoint by the checks of the mission (the elevation map, the zones
+    // not to fly in), as the flat map shows them: the waypoint is alarmed, the path to it
+    // has a colour of its own (not valid: it has none)
+    bool alarm{};
+    QColor pathColor;
+};
+struct Map3DRunway
+{
+    QGeoCoordinate start;
+    QGeoCoordinate end;
+    QGeoCoordinate app;        // where the approach starts, the start when there is none
+    int approach{};            // its length [m]
+    QGeoCoordinate taCenter;   // the circle flown before the approach
+    double taRadius{};         // [m]
+    QList<QGeoCoordinate> taPath; // the way to the circle from the last waypoint
+    bool taPathShown{};
+    QString title;
+    int index{};
+    bool selected{};
+    bool active{}; // the one to land on
+};
+struct Map3DPoint
+{
+    QGeoCoordinate coordinate;
+    QString title;
+    int index{};
+    bool selected{};
+};
+
+class Map3DScene : public QObject
+{
+    Q_OBJECT
+public:
+    explicit Map3DScene(QObject *parent = nullptr)
+        : QObject(parent)
+    {}
+
+    QList<Map3DLeg> legs;
+    QList<Map3DRunway> runways;
+    QList<Map3DPoint> points;
+    // height of the home above the sea [m], NaN when it is not known
+    double refHmsl{qQNaN()};
+
+    void set(const QList<Map3DLeg> &l,
+             const QList<Map3DRunway> &r,
+             const QList<Map3DPoint> &p,
+             double ref)
+    {
+        legs = l;
+        runways = r;
+        points = p;
+        refHmsl = ref;
+        emit changed();
+    }
+
+signals:
+    void changed();
+};
