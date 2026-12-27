@@ -1,0 +1,78 @@
+# 3D map
+
+The map with the relief of the ground: the tiles of the map chosen for the flat map are laid over
+the heights of the terrain, with the mission and the aircraft above it. The view takes the place of
+the flat map and is switched with the `3D` button in the bottom right corner of the main view.
+A panel that opens in that corner (a chart, the elevation profile) comes under the button.
+
+## What is drawn
+
+- **Ground**: the same map as the flat one (provider and type of the map settings), lit as a
+  shaded relief, fading to haze far away.
+- **Mission**: legs between waypoints at their altitudes, in the colours of the flat map (the
+  first leg green, not reachable red, with a warning yellow). A dashed line drops from every
+  waypoint to the ground under it. Waypoints, runways and points of interest are marked with the
+  squares of the flat map, of its size. What the checks of the mission mark is shown as on the
+  flat map: where the elevation map finds the ground too close, or a zone not to fly in is
+  crossed, the waypoint is framed red and the path to it is red.
+- **Runways**: as on the flat map, laid on the ground: the runway (blue around the one to land
+  on), its approach, the circle flown before it and the dashed way to that circle from the last
+  waypoint, drawn at the altitude of that waypoint. The white marks are the end of the runway
+  and the start of its approach.
+- **Aircraft**: the unit chosen, at its height above the sea, turned by its attitude. It is never
+  drawn smaller than it can be made out.
+- **Track**: the path flown since the view was opened, with its shadow on the ground and a
+  curtain down to it.
+
+Altitudes of waypoints that are not above the sea are counted from the height of the home the
+unit reports. Until it is known, the mission is put on the ground where it starts.
+
+## Camera
+
+The camera looks at a point of the ground, from a distance, turned and tilted around it.
+
+| Action | Result |
+| --- | --- |
+| click | as a click on the flat map there, see below |
+| drag with the left button | move over the ground, the point taken stays under the cursor |
+| drag with the right button, or with `Ctrl` or `Shift` | turn and tilt |
+| wheel | closer and farther, to what is under the cursor |
+| two fingers | closer and farther, turn |
+
+## Mission editing
+
+A click on the ground is a click on the flat map at that place, so the tools of the map work as
+they do there: with a tool to add a waypoint, a runway or a point chosen, a click adds it; the
+right button opens the menu of the map.
+
+A click on the mark of a mission item chooses it, one more opens it. The item chosen is moved by
+dragging its mark, as on the flat map: a waypoint moves at its altitude, a runway or a point
+moves over the ground. Dragged, the end of a runway turns it and makes it longer, the start of
+the approach makes the approach longer and puts the circle to the other side. A drag that starts
+on the mark of an item not chosen moves the view.
+
+The view opens on what the flat map shows, and the flat map is left on what the view shows.
+
+## Data
+
+- Pictures of the ground are asked of the tiles loader (the Location plugin), so they are the
+  tiles the flat map keeps on disk and work with its offline mode.
+- Heights are the open [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen,
+  "terrarium" format) from AWS, about 30 m a sample at best. No key is asked. They are kept in
+  `Storage/terrain` as they come, and are not loaded in the offline mode of the tiles loader.
+  Where there are no heights the ground is drawn flat.
+
+## Implementation
+
+The view is a `QQuickRhiItem`: it draws with the graphics API Qt Quick itself uses (OpenGL,
+Vulkan, Metal or Direct3D), with shaders of its own (`shaders/`). No Qt Quick 3D is needed.
+The software renderer of Qt Quick draws nothing of it.
+
+- `Map3DTerrain`: tiles of the ground, their loading and the heights.
+- `Map3DView`: the camera, the choice of tiles as fine as the screen shows them, the mission
+  and the track as lines.
+- `Map3DRenderer`: drawing.
+- `Map3D`: the plugin, reads the mission of the unit chosen. It has no settings and is not
+  listed with the tools.
+- The button is put into the main view with `ui.main.add(item, GroundControl.Layout.Corner)`:
+  a row over the panels of `MainLayout.qml`.
