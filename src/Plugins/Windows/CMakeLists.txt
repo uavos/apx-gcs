@@ -11,3 +11,5 @@ add_subdirectory("TreeFacts")
 add_subdirectory("TreeJS")
 
 add_subdirectory("Ekf")
+
+add_subdirectory("NumbersWindow")
