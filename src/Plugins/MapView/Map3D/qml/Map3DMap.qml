@@ -69,6 +69,11 @@ Item {
         unitPitch: control.vm ? control.vm.est.att.pitch.value : 0
         unitYaw: control.vm ? control.vm.est.att.yaw.value : 0
 
+        // the path flown has the colour the flat map draws it with (TravelPath.qml)
+        trackColor: control.unit && !control.unit.isReplay && control.unit.telemetry && control.unit.telemetry.active
+                    ? MapCommon.Style.cLineGreen
+                    : MapCommon.Style.cBlue
+
         // From behind the aircraft, when the plugin is told so by its button.
         // The view dragged away follows no more: the button is told
         follow: control.map3d && control.map3d.follow ? 2 : 0
@@ -114,6 +119,44 @@ Item {
             target: null
             onScaleChanged: (delta) => { view.distance = view.distance / delta }
             onRotationChanged: (delta) => { view.bearing = view.bearing - delta }
+        }
+    }
+
+    // The aircraft from afar is drawn bigger than it is, to be seen at all: a ring tells
+    // that this is a mark, not the size of the thing. Gone when the aircraft is close
+    Rectangle {
+        id: unitRing
+        // Told by the view when it or the aircraft moves. Not a binding on the properties of
+        // the aircraft: they share one signal, and read while they are set they make a loop
+        property vector4d mark: Qt.vector4d(0, 0, -1, 1)
+        function place() { mark = view.unitMark() }
+        Component.onCompleted: place()
+        Connections {
+            target: view
+            function onRevisionChanged() { unitRing.place() }
+            function onUnitChanged() { unitRing.place() }
+        }
+        readonly property real size: Math.round(control.fontSize * 2.6)
+        visible: mark.z > 0 && opacity > 0
+        // from twice as big as it is, fully at four times
+        opacity: Math.max(0, Math.min(1, (mark.w - 2) / 2))
+        x: Math.round(mark.x - width / 2)
+        y: Math.round(mark.y - height / 2)
+        width: size
+        height: size
+        radius: size / 2
+        antialiasing: true
+        color: "#30ffffff"
+        border.width: 2
+        border.color: "#ffffff"
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -1
+            radius: width / 2
+            antialiasing: true
+            color: "transparent"
+            border.width: 1
+            border.color: "#80000000"
         }
     }
 

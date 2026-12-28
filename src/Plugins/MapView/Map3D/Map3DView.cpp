@@ -39,13 +39,18 @@ constexpr double TiltMax = 85;
 constexpr int MaxLeaves = 280;     // tiles drawn
 constexpr double TexelSize = 1.5;  // [px] of the screen a point of the map may take
 
+// The model of the aircraft is 2.2 wide. Drawn as big as an aircraft is, and from afar
+// not smaller on the screen than can be made out: a mark, not a thing among the hills
+constexpr double AircraftScale = 1.5;
+constexpr double AircraftSpan = 2.2;
+constexpr double AircraftMinPx = 26;
+
 // behind the aircraft, when it is followed so
-constexpr double ChaseDistance = 45;
+constexpr double ChaseDistance = 30;
 constexpr double ChaseTilt = 72;
 
 const QColor ColorOutline(0, 0, 0, 215);
 const QColor ColorDrop(255, 255, 255, 235);
-const QColor ColorTrack(255, 92, 244);
 const QColor ColorRunway(255, 255, 255);
 const QColor ColorRunwayActive(0x37, 0x79, 0xC5); // under the runway to land on
 const QColor ColorRunwayAxis(0, 0, 0, 150);
@@ -512,6 +517,16 @@ void Map3DView::setUnitVisible(bool v)
     emit unitChanged();
 }
 
+void Map3DView::setTrackColor(const QColor &v)
+{
+    if (!v.isValid() || m_trackColor == v)
+        return;
+    m_trackColor = v;
+    m_unitDirty = true;
+    emit trackChanged();
+    refresh();
+}
+
 void Map3DView::setTrack(bool v)
 {
     if (m_track == v)
@@ -562,6 +577,22 @@ void Map3DView::placeUnit()
     m_unitY = mercY(m_unitCoordinate.latitude());
 }
 
+double Map3DView::unitScale(const QVector3D &pos) const
+{
+    const double px = (pos - m_eye).length() * 2 * TanY / qMax(1.0, height()); // [m] in a pixel there
+    return qMax(AircraftScale, AircraftMinPx * px / AircraftSpan);
+}
+
+QVector4D Map3DView::unitMark()
+{
+    if (!m_unitVisible || !m_unitCoordinate.isValid())
+        return QVector4D(0, 0, -1, 1);
+    const double h = unitHeight();
+    const QVector3D at = project(m_unitCoordinate.latitude(), m_unitCoordinate.longitude(), h);
+    const QVector3D pos((m_unitX - m_frameTx) * m_scale, (m_unitY - m_frameTy) * m_scale, h * m_frame.heightScale);
+    return QVector4D(at.x(), at.y(), at.z(), unitScale(pos) / AircraftScale);
+}
+
 // the path flown with its shadow and a curtain down to the ground, the height of the aircraft
 void Map3DView::rebuildUnit()
 {
@@ -600,9 +631,11 @@ void Map3DView::rebuildUnit()
             pts.append({QVector3D(0, 0, h), known ? g : (float) qQNaN()});
 
         if (m_track && pts.size() > 1) {
-            QColor veil = ColorTrack;
-            veil.setAlphaF(0.22f);
-            const QColor shadow(0, 0, 0, 150);
+            // A thin line, as the path of the flat map. What hangs from it down to the
+            // ground is hardly seen: it only tells where the ground under the path is
+            QColor veil = m_trackColor;
+            veil.setAlphaF(0.07f);
+            const QColor shadow(0, 0, 0, 90);
             QList<QVector3D> line;
             for (int i = 0; i < pts.size(); ++i) {
                 line.append(pts.at(i).top);
@@ -617,9 +650,9 @@ void Map3DView::rebuildUnit()
                 const QVector3D n(0, 0, 1);
                 curtain.triangle(a.top, b.top, bg, n, veil);
                 curtain.triangle(a.top, bg, ag, n, veil);
-                lines.segment(ag, bg, shadow, 3, 0);
+                lines.segment(ag, bg, shadow, 1.5f, 0);
             }
-            lines.polyline(line, ColorTrack, 3.5f, 1.5f);
+            lines.polyline(line, m_trackColor, 1.5f, 0);
         }
         // how high the aircraft is
         if (known && h > g + 2)
@@ -1083,8 +1116,7 @@ void Map3DView::prepare()
     aircraft.visible = m_unitVisible && m_unitCoordinate.isValid();
     if (aircraft.visible) {
         const QVector3D pos((m_unitX - m_tx) * k, (m_unitY - m_ty) * k, unitHeight() * ex);
-        // not smaller on the screen than it can be made out
-        const double size = qMax(1.5, 84 * (pos - eye).length() * 2 * TanY / height() / 2.2);
+        const double size = unitScale(pos);
         QMatrix4x4 m;
         m.translate(pos);
         m.rotate(-m_unitYaw, 0, 0, 1);

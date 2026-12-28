@@ -24,10 +24,12 @@
 #include "Map3DScene.h"
 #include "Map3DTerrain.h"
 
+#include <QColor>
 #include <QGeoCoordinate>
 #include <QMatrix4x4>
 #include <QQuickRhiItem>
 #include <QVector3D>
+#include <QVector4D>
 #include <QtCore>
 
 // What the renderer draws of a frame. Made by the view in the GUI thread,
@@ -110,6 +112,8 @@ class Map3DView : public QQuickRhiItem
     Q_PROPERTY(bool unitVisible READ unitVisible WRITE setUnitVisible NOTIFY unitChanged)
     // the path flown is drawn: the one of the scene, written whether the view is there or not
     Q_PROPERTY(bool track READ track WRITE setTrack NOTIFY trackChanged)
+    // its colour: that of the path on the flat map
+    Q_PROPERTY(QColor trackColor READ trackColor WRITE setTrackColor NOTIFY trackChanged)
 
     // marks to put over the view: [{lat, lon, hmsl, title, kind, index, selected}],
     // kind is wp, rw or poi, index is of the item in its list of the mission;
@@ -168,6 +172,8 @@ public:
     void setUnitVisible(bool v);
     bool track() const { return m_track; }
     void setTrack(bool v);
+    QColor trackColor() const { return m_trackColor; }
+    void setTrackColor(const QColor &v);
 
     QVariantList labels() const { return m_labels; }
     int revision() const { return m_revision; }
@@ -183,6 +189,9 @@ public:
     Q_INVOKABLE QGeoCoordinate coordinateAtLevel(double x, double y, double hmsl);
     // height of the ground above the sea [m], NaN when it is not known yet
     Q_INVOKABLE double groundHeight(double lat, double lon);
+    // The aircraft on the item: x, y, z > 0 when it is in front of the camera, and w is how
+    // many times it is drawn bigger than it is, not to be lost from afar
+    Q_INVOKABLE QVector4D unitMark();
     // everything is loaded anew: the renderer lost what it had
     Q_INVOKABLE void reload();
 
@@ -245,6 +254,7 @@ private:
     double m_unitYaw{};
     bool m_unitVisible{};
     bool m_track{true};
+    QColor m_trackColor{0x37, 0x79, 0xC5};
 
     // the frame to draw, and what it was made of
     Map3DFrame m_frame;
@@ -290,6 +300,8 @@ private:
     void placeUnit();
     void rebuildUnit();
     double unitHeight();
+    // the scale of the model of the aircraft at a place of the scene
+    double unitScale(const QVector3D &pos) const;
 
     void refresh();
     void prepare();

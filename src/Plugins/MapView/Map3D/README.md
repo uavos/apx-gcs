@@ -19,13 +19,14 @@ A panel that opens in that corner (a chart, the elevation profile) comes under t
   on), its approach, the circle flown before it and the dashed way to that circle from the last
   waypoint, drawn at the altitude of that waypoint. The white marks are the end of the runway
   and the start of its approach.
-- **Aircraft**: the unit chosen, at its height above the sea, turned by its attitude. It is never
-  drawn smaller than it can be made out.
-- **Track**: the path flown, with its shadow on the ground and a curtain down to it. It is
-  written by the plugin from the start of the program, for every unit, whether the view is shown
-  or not: the view opened later shows the whole of it. A path that gets too long is made
-  coarser, not shorter. It is forgotten when the path of the unit is reset. Of a telemetry
-  record played, the whole flight is shown.
+- **Aircraft**: the unit chosen, at its height above the sea, turned by its attitude. Close, it
+  is as big as an aircraft is. From afar it is kept just big enough to be made out, in a ring:
+  a mark of where it is, not a thing of the size of the hills.
+- **Track**: the path flown, a thin line of the colour the flat map draws it with, its shadow on
+  the ground and a hardly seen curtain down to it. It is written by the plugin from the start
+  of the program, for every unit, whether the view is shown or not: the view opened later shows
+  the whole of it. A path that gets too long is made coarser, not shorter. It is forgotten when
+  the path of the unit is reset. Of a telemetry record played, the whole flight is shown.
 
 Altitudes of waypoints that are not above the sea are counted from the height of the home the
 unit reports. Until it is known, the mission is put on the ground where it starts.
