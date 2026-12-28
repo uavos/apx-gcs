@@ -254,6 +254,107 @@ int TileMaps::find(const QList<TileMap> &maps, const QString &provider, const QS
     return -1;
 }
 
+// address of a tile
+
+// what a name in braces stands for
+enum class Part {
+    None,
+    Zoom,
+    X,
+    Y,
+    YSouth,
+    Quad,
+    Server,
+    Bounds,
+};
+
+static Part part(const QString &name)
+{
+    const auto s = name.trimmed().toLower();
+    if (s == "z" || s == "zoom")
+        return Part::Zoom;
+    if (s == "x")
+        return Part::X;
+    if (s == "y")
+        return Part::Y;
+    if (s == "-y" || s == "invy" || s == "tms")
+        return Part::YSouth;
+    if (s == "q" || s == "quad" || s == "quadkey")
+        return Part::Quad;
+    if (s == "s" || s == "serverpart" || s.startsWith("switch:"))
+        return Part::Server;
+    if (s == "bbox" || s == "bbox-epsg-3857")
+        return Part::Bounds;
+    return Part::None;
+}
+
+static const QRegularExpression &braces()
+{
+    // {z}, {$z} and ${z}
+    static const QRegularExpression re(QStringLiteral("\\$?\\{\\$?([^{}$]+)\\}"));
+    return re;
+}
+
+QString TileMaps::address(const QString &pattern, int zoom, quint32 x, quint32 y)
+{
+    QString out;
+    qsizetype pos = 0;
+    auto it = braces().globalMatch(pattern);
+    while (it.hasNext()) {
+        const auto match = it.next();
+        const auto name = match.captured(1).trimmed();
+        QString value;
+        switch (part(name)) {
+        case Part::None:
+            continue;
+        case Part::Zoom:
+            value = QString::number(zoom);
+            break;
+        case Part::X:
+            value = QString::number(x);
+            break;
+        case Part::Y:
+            value = QString::number(y);
+            break;
+        case Part::YSouth:
+            value = QString::number((quint32(1) << zoom) - 1 - y);
+            break;
+        case Part::Quad:
+            for (int i = zoom; i > 0; --i) {
+                const quint32 bit = quint32(1) << (i - 1);
+                value += QChar('0' + ((x & bit) ? 1 : 0) + ((y & bit) ? 2 : 0));
+            }
+            break;
+        case Part::Server: {
+            // the same server for a tile every time: what is kept by the address stays good
+            QStringList servers{"a", "b", "c"};
+            const auto colon = name.indexOf(':');
+            if (colon >= 0)
+                servers = name.mid(colon + 1).split(',', Qt::SkipEmptyParts);
+            if (!servers.isEmpty())
+                value = servers.at((x + y) % servers.size()).trimmed();
+        } break;
+        case Part::Bounds: {
+            // west, south, east, north of the tile in Web Mercator
+            const double half = 20037508.342789244;
+            const double span = 2 * half / double(quint64(1) << zoom);
+            const double west = x * span - half;
+            const double north = half - y * span;
+            value = QString("%1,%2,%3,%4")
+                        .arg(west, 0, 'f', 6)
+                        .arg(north - span, 0, 'f', 6)
+                        .arg(west + span, 0, 'f', 6)
+                        .arg(north, 0, 'f', 6);
+        } break;
+        }
+        out += QStringView(pattern).mid(pos, match.capturedStart() - pos);
+        out += value;
+        pos = match.capturedEnd();
+    }
+    out += QStringView(pattern).mid(pos);
+    return out;
+}
+
 QString TileMaps::name(const QString &text)
 {
     QString s = text.trimmed().toLower();

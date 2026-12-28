@@ -1364,10 +1364,7 @@ void TileLoader::fetch(quint64 key)
         return;
 
     case TileMap::Address:
-        address = layer == 0 ? tmap.source : tmap.over.at(layer - 1);
-        address.replace("{z}", QString::number(z));
-        address.replace("{x}", QString::number(tx));
-        address.replace("{y}", QString::number(ty));
+        address = TileMaps::address(layer == 0 ? tmap.source : tmap.over.at(layer - 1), z, tx, ty);
         break;
 
     case TileMap::Esri: {

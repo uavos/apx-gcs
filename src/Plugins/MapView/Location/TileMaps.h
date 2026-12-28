@@ -83,6 +83,15 @@ int find(const QList<TileMap> &maps, const QString &provider, const QString &typ
 // keys the maps ask, one for all the maps of a provider
 const QList<TileKey> &keys();
 
+// Address of a tile, made of an address that has the tile in braces:
+//   {z} {x} {y}        zoom, column and row
+//   {-y}               row counted from the south (TMS)
+//   {q}                quadkey
+//   {s}                a, b or c; {switch:a,b,c} one of those listed
+//   {bbox-epsg-3857}   bounds of the tile in metres (WMS)
+// Written as {$z} and ${z} too, the names in any case; what is not known is left as it is.
+QString address(const QString &pattern, int zoom, quint32 x, quint32 y);
+
 // name of a provider or of a map type, made of any text: a-z, 0-9 and dashes
 QString name(const QString &text);
 
