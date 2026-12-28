@@ -8,7 +8,7 @@ Map view plugin: the weather forecast along the mission route of the current uni
 
 ## Layers
 
-The panel in the top right corner of the map has a button for every layer and shows only what the chosen layer has to say. A click on its header folds it.
+The panel has a button for every layer and shows only what the chosen layer has to say. A click on its header folds it. It is one of the panels of the main window, as the charts are: it stands in their column at the right side, the map keeps clear of it, and it has a button in the task bar. The panel opens when the weather is switched on; the button hides it while the layer stays on the map.
 
 - **Wind**: arrows along the route point where the wind at the planned altitude blows to, in the colour of its speed, with streaks running through them (not while the interface animations are off). The arrows are thinned out when zoomed out. Hover an arrow for its card, a click pins it: a dial with the wind against the course, the wind, its head or tail and cross parts and the ground speed. The panel: the colour scale, the wind range, the strongest head and cross wind, the route length and time with what the wind adds or saves, the wind on the ground at the start.
 - **Clouds**: no marks on the map. The panel has a chart of the air along the route, the distance across and the altitude up, as the terrain elevation chart: the cloud cover in colour, the terrain, the planned altitude as a white line, the cloud base as dashes, the waypoints.

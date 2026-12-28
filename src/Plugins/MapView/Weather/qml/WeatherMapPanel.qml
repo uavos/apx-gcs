@@ -24,8 +24,10 @@ import QtQuick
 import Apx.Common
 import Apx.Application
 
-// The panel of the weather layer (see WeatherPanel.qml) in the top right corner of the map,
-// over the map controls, while the plugin is enabled
+// The panel of the weather layer (see WeatherPanel.qml): one of the panels of the main
+// layout, as the charts are. It stands in their column at the right side of the window, the
+// map keeps clear of it, and it has a button in the task bar. It opens when the weather is
+// switched on and is gone with it; the button hides it while the layer stays on the map
 AppPlugin {
     id: plugin
 
@@ -33,15 +35,28 @@ AppPlugin {
     // this file is loaded before the plugin gets there
     sourceComponent: Component { WeatherPanel { weather: plugin.fact } }
 
-    visible: fact ? fact.active : false
-    z: 60
+    // no button in the task bar while the weather is off
+    enabled: fact ? fact.active : false
+    property bool placed: false
+    onEnabledChanged: if(placed) active = enabled
 
-    uiComponent: "missionPlanner"
+    uiComponent: "main"
     onConfigure: {
-        parent = ui.missionPlanner.contentItem
-        anchors.top = parent.top
-        anchors.right = parent.right
-        // the task bar of the main layout hangs over the corner
-        anchors.topMargin = Qt.binding(function(){ return Style.buttonSize + Style.spacing*3 })
+        ui.main.add(plugin, GroundControl.Layout.Main)
+        if(!parent) {
+            // a main view of another make, with no place for panels: over its top right corner
+            if(!ui.main.parent) return
+            parent = ui.main
+            z = 60
+            anchors.top = parent.top
+            anchors.right = parent.right
+            anchors.margins = Style.spacing*2
+            // the task bar hangs over the corner
+            anchors.topMargin = Qt.binding(function(){ return Style.buttonSize + Style.spacing*3 })
+            unloadOnHide = false
+            visible = Qt.binding(function(){ return plugin.enabled })
+        }
+        placed = true
+        active = enabled
     }
 }
