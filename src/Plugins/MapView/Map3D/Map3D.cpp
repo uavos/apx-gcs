@@ -79,6 +79,14 @@ void Map3D::setShow(bool v)
         m_rebuildTimer.start();
 }
 
+void Map3D::setFollow(bool v)
+{
+    if (m_follow == v)
+        return;
+    m_follow = v;
+    emit followChanged();
+}
+
 QString Map3D::cachePath() const
 {
     return AppDirs::storage().absoluteFilePath("terrain/terrarium");

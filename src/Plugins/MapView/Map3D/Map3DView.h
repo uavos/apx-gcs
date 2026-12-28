@@ -96,7 +96,9 @@ class Map3DView : public QQuickRhiItem
     Q_PROPERTY(double bearing READ bearing WRITE setBearing NOTIFY cameraChanged)    // [deg] looked along
     Q_PROPERTY(double tilt READ tilt WRITE setTilt NOTIFY cameraChanged)             // [deg] 0: down
     Q_PROPERTY(double zoomLevel READ zoomLevel NOTIFY cameraChanged) // of the flat map that shows as much
-    // 0: free, 1: the aircraft is looked at, 2: and from behind
+    // 0: free, 1: the aircraft is looked at, 2: and from behind. Switched on, the last one
+    // brings the camera close behind the aircraft; turned with the mouse, it stays turned
+    // so from the course. Ends when the view is dragged away
     Q_PROPERTY(int follow READ follow WRITE setFollow NOTIFY followChanged)
 
     // aircraft
@@ -233,6 +235,8 @@ private:
     double m_bearing{};
     double m_tilt{55};
     int m_follow{};
+    double m_followTurn{}; // [deg] looked from, off the course of the aircraft
+    bool m_followCome{};   // the camera is on its way to its place behind the aircraft
 
     QGeoCoordinate m_unitCoordinate;
     double m_unitHmsl{};

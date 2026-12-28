@@ -69,6 +69,14 @@ Item {
         unitPitch: control.vm ? control.vm.est.att.pitch.value : 0
         unitYaw: control.vm ? control.vm.est.att.yaw.value : 0
 
+        // From behind the aircraft, when the plugin is told so by its button.
+        // The view dragged away follows no more: the button is told
+        follow: control.map3d && control.map3d.follow ? 2 : 0
+        onFollowChanged: {
+            if(control.map3d && control.map3d.follow !== (follow !== 0))
+                control.map3d.follow = follow !== 0
+        }
+
         // what is shown, for the flat map to be left there
         onRevisionChanged: {
             if(!control.host || !control.placed) return

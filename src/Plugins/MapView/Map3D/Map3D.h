@@ -42,6 +42,8 @@ class Map3D : public Fact
     Q_PROPERTY(QString cachePath READ cachePath CONSTANT)
     // the 3D view is shown in place of the flat map
     Q_PROPERTY(bool show3d READ show WRITE setShow NOTIFY showChanged)
+    // the view keeps behind the aircraft
+    Q_PROPERTY(bool follow READ follow WRITE setFollow NOTIFY followChanged)
 
 public:
     explicit Map3D(Fact *parent = nullptr);
@@ -50,6 +52,8 @@ public:
     QString cachePath() const;
     bool show() const { return m_show; }
     void setShow(bool v);
+    bool follow() const { return m_follow; }
+    void setFollow(bool v);
 
     // Mission items by their names in the view: kind is wp, rw or poi, index is of the item
     // in its list; rwe and rwa are the end of a runway and the start of its approach.
@@ -61,10 +65,12 @@ public:
 
 signals:
     void showChanged();
+    void followChanged();
 
 private:
     Map3DScene *m_scene;
     bool m_show{};
+    bool m_follow{};
 
     // the mission of the unit chosen, read anew a moment after it changes
     QPointer<Unit> m_unit;

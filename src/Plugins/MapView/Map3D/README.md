@@ -42,6 +42,12 @@ The camera looks at a point of the ground, from a distance, turned and tilted ar
 | wheel | closer and farther, to what is under the cursor |
 | two fingers | closer and farther, turn |
 
+While the 3D map is shown, a button with an aircraft is there to the left of `3D`: it brings the
+camera close behind the aircraft and keeps it there, turned as the aircraft flies. The wheel
+moves it closer and farther, the right button looks from another side and above, and the camera
+stays so around the aircraft. Dragging the view away with the left button, or the button itself,
+ends it.
+
 ## Mission editing
 
 A click on the ground is a click on the flat map at that place, so the tools of the map work as

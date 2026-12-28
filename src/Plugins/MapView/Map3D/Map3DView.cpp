@@ -39,6 +39,10 @@ constexpr double TiltMax = 85;
 constexpr int MaxLeaves = 280;     // tiles drawn
 constexpr double TexelSize = 1.5;  // [px] of the screen a point of the map may take
 
+// behind the aircraft, when it is followed so
+constexpr double ChaseDistance = 45;
+constexpr double ChaseTilt = 72;
+
 const QColor ColorOutline(0, 0, 0, 215);
 const QColor ColorDrop(255, 255, 255, 235);
 const QColor ColorTrack(255, 92, 244);
@@ -382,6 +386,7 @@ void Map3DView::setDistance(double v)
 {
     if (!std::isfinite(v) || m_distance == v)
         return;
+    m_followCome = false;
     m_distance = v;
     clampCamera();
     emit cameraChanged();
@@ -402,6 +407,7 @@ void Map3DView::setTilt(double v)
 {
     if (!std::isfinite(v) || m_tilt == v)
         return;
+    m_followCome = false;
     m_tilt = v;
     clampCamera();
     emit cameraChanged();
@@ -414,6 +420,8 @@ void Map3DView::setFollow(int v)
     if (m_follow == v)
         return;
     m_follow = v;
+    m_followTurn = 0;
+    m_followCome = m_follow == 2;
     if (!m_follow)
         m_targetValid = true; // goes on from the height of the aircraft
     emit followChanged();
@@ -859,14 +867,30 @@ void Map3DView::prepare()
         m_targetValid = true;
         if (m_follow == 2) {
             // from behind: turned as the aircraft is, without haste
-            double d = wrap360(m_unitYaw - m_bearing);
+            const double course = wrap360(m_unitYaw + m_followTurn);
+            double d = wrap360(course - m_bearing);
             if (d > 180)
                 d -= 360;
             if (std::abs(d) < 0.1) {
-                m_bearing = wrap360(m_unitYaw);
+                m_bearing = course;
             } else {
                 m_bearing = wrap360(m_bearing + d * qMin(1.0, dt * 3));
                 moving = true;
+            }
+            // and, when just switched on, close to it and low
+            if (m_followCome) {
+                const double f = qMin(1.0, dt * 4);
+                const double dd = std::log(ChaseDistance / m_distance);
+                const double dtilt = ChaseTilt - m_tilt;
+                if (std::abs(dd) < 0.01 && std::abs(dtilt) < 0.1 && std::abs(d) < 0.5) {
+                    m_distance = ChaseDistance;
+                    m_tilt = ChaseTilt;
+                    m_followCome = false;
+                } else {
+                    m_distance *= std::exp(dd * f);
+                    m_tilt += dtilt * f;
+                    moving = true;
+                }
             }
         }
     } else {
@@ -1223,6 +1247,13 @@ void Map3DView::mouseMoveEvent(QMouseEvent *event)
             refresh();
         }
     } else if (m_drag == Rotate) {
+        // behind the aircraft: looked from another side of it, and goes on so
+        m_followCome = false;
+        if (m_follow == 2) {
+            m_followTurn = wrap360(m_followTurn + d.x() * 0.3);
+            if (m_followTurn > 180)
+                m_followTurn -= 360;
+        }
         m_bearing += d.x() * 0.3;
         m_tilt -= d.y() * 0.3;
         clampCamera();
@@ -1256,6 +1287,7 @@ void Map3DView::mouseUngrabEvent()
 void Map3DView::wheelEvent(QWheelEvent *event)
 {
     const double f = std::pow(0.9985, event->angleDelta().y());
+    m_followCome = false;
     m_distance = qBound(DistanceMin, m_distance * f, DistanceMax);
     // closer to what is under the cursor, not to the middle of the view
     double x, y, h;

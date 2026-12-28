@@ -25,7 +25,8 @@ import Apx.Common
 import Apx.Application
 
 // The switch between the flat map and the 3D one: one button in the bottom right corner of
-// the main view. A panel that opens in that corner comes under the button and lifts it
+// the main view. A panel that opens in that corner comes under the button and lifts it.
+// While the 3D map is shown, a button to its left keeps the view behind the aircraft
 AppPlugin {
     id: plugin
 
@@ -36,12 +37,24 @@ AppPlugin {
     // the map may be made small, with another view in its place
     visible: planner ? planner.showNavigation : false
 
+    readonly property bool follow: fact ? fact.follow : false
+
     sourceComponent: Component {
-        TextButton {
-            text: "3D"
-            toolTip: plugin.shown ? qsTr("Flat map") : qsTr("3D map")
-            highlighted: plugin.shown
-            onTriggered: plugin.fact.show3d = !plugin.shown
+        Row {
+            spacing: Style.spacing
+            IconButton {
+                visible: plugin.shown
+                iconName: "airplane"
+                toolTip: plugin.follow ? qsTr("Free view") : qsTr("Follow the aircraft")
+                highlighted: plugin.follow
+                onTriggered: plugin.fact.follow = !plugin.follow
+            }
+            TextButton {
+                text: "3D"
+                toolTip: plugin.shown ? qsTr("Flat map") : qsTr("3D map")
+                highlighted: plugin.shown
+                onTriggered: plugin.fact.show3d = !plugin.shown
+            }
         }
     }
 
