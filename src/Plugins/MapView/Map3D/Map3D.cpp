@@ -35,6 +35,12 @@
 #include <QtQml>
 #include <cmath>
 
+namespace {
+constexpr int TrackMax = 1500;     // points of a path flown
+constexpr double TrackStep = 20;   // [m] between them, at first
+constexpr double TrackJump = 5000; // [m] farther is another flight
+} // namespace
+
 Map3D::Map3D(Fact *parent)
     : Fact(parent, QString(PLUGIN_NAME).toLower(), tr("3D map"), tr("Map with the relief of the ground"), Group)
     , m_scene(new Map3DScene(this))
@@ -47,7 +53,13 @@ Map3D::Map3D(Fact *parent)
     m_rebuildTimer.setInterval(50);
     connect(&m_rebuildTimer, &QTimer::timeout, this, &Map3D::rebuild);
 
-    connect(Fleet::instance(), &Fleet::currentChanged, this, &Map3D::bindUnit);
+    // the paths flown are written from now on, of the units there and of those to come
+    auto fleet = Fleet::instance();
+    for (int i = 0; i < fleet->size(); ++i)
+        watchUnit(qobject_cast<Unit *>(fleet->child(i)));
+    connect(fleet, &Fleet::unitRegistered, this, &Map3D::watchUnit);
+
+    connect(fleet, &Fleet::currentChanged, this, &Map3D::bindUnit);
     bindUnit();
 
     qmlRegisterType<Map3DView>("Apx.Map3D", 1, 0, "Map3DView");
@@ -88,6 +100,8 @@ void Map3D::bindUnit()
     }
     m_unit = Fleet::instance()->current();
     m_rebuildTimer.start();
+    watchUnit(m_unit);
+    m_scene->setTrack(m_tracks.value(m_unit).points, !m_unit || !m_unit->isReplay());
     if (!m_unit || !m_unit->f_mission)
         return;
 
@@ -128,6 +142,106 @@ void Map3D::bindUnit()
     }
     if (auto ref = refFact(m_unit))
         connect(ref, &Fact::valueChanged, m_watcher, later);
+}
+
+void Map3D::watchUnit(Unit *unit)
+{
+    if (!unit || m_tracks.contains(unit))
+        return;
+    m_tracks.insert(unit, {});
+    connect(unit, &QObject::destroyed, this, [this, unit]() { m_tracks.remove(unit); });
+    // queued: the latitude, the longitude and the height come one after another
+    connect(
+        unit, &Unit::coordinateChanged, this, [this, unit]() { trackUnit(unit); }, Qt::QueuedConnection);
+    connect(unit, &Unit::geoPathChanged, this, [this, unit]() { trackPath(unit); });
+    trackPath(unit);
+}
+
+// the unit is at another place: one point more of its path, when it is far enough from the last
+void Map3D::trackUnit(Unit *unit)
+{
+    auto it = m_tracks.find(unit);
+    // gone meanwhile, or a record played: its path is known whole, see trackPath()
+    if (it == m_tracks.end() || unit->isReplay())
+        return;
+    const QGeoCoordinate c = unit->coordinate();
+    // a unit that does not know where it is tells zeros
+    if (!c.isValid() || (c.latitude() == 0 && c.longitude() == 0))
+        return;
+    Map3DTrackPoint p;
+    p.lat = c.latitude();
+    p.lon = c.longitude();
+    p.hmsl = qQNaN();
+    if (unit->f_mandala) {
+        if (auto f = unit->f_mandala->fact(mandala::est::nav::pos::hmsl::uid))
+            p.hmsl = f->value().toFloat();
+    }
+
+    Track &t = it.value();
+    if (t.step <= 0)
+        t.step = TrackStep;
+    bool whole = false;
+    if (!t.points.isEmpty()) {
+        const auto &last = t.points.constLast();
+        double d = QGeoCoordinate(last.lat, last.lon).distanceTo(c);
+        if (std::isfinite(p.hmsl) && std::isfinite(last.hmsl))
+            d = std::hypot(d, double(p.hmsl - last.hmsl));
+        if (d > TrackJump) {
+            t.points.clear();
+            t.step = TrackStep;
+            whole = true;
+        } else if (d < t.step) {
+            return;
+        }
+    }
+    t.points.append(p);
+    if (t.points.size() > TrackMax) {
+        // too long: every second point is left, and those to come are as rare
+        QList<Map3DTrackPoint> half;
+        half.reserve(t.points.size() / 2 + 1);
+        for (int i = (t.points.size() - 1) % 2; i < t.points.size(); i += 2)
+            half.append(t.points.at(i));
+        t.points = half;
+        t.step *= 2;
+        whole = true;
+    }
+    if (unit != m_unit)
+        return;
+    if (whole)
+        m_scene->setTrack(t.points, true);
+    else
+        m_scene->appendTrack(p);
+}
+
+// The path the unit keeps for the flat map is another one. Of a record played it is the
+// whole flight, with its heights: shown as it is. Of a unit flying it has no heights:
+// only watched to be forgotten when it is reset
+void Map3D::trackPath(Unit *unit)
+{
+    auto it = m_tracks.find(unit);
+    if (it == m_tracks.end())
+        return;
+    Track &t = it.value();
+    const QGeoPath path = unit->geoPath();
+    if (unit->isReplay()) {
+        const QList<QGeoCoordinate> list = path.path();
+        const int n = list.size();
+        const int stride = qMax(1, (n + TrackMax - 1) / TrackMax);
+        t.points.clear();
+        t.points.reserve(n / stride + 2);
+        for (int i = 0; i < n; i += stride) {
+            // the last point is the end of the flight, whatever the stride is
+            const auto &c = list.at(i + stride < n ? i : n - 1);
+            t.points.append({c.latitude(), c.longitude(), float(c.altitude())});
+        }
+    } else if (path.isEmpty() && !t.points.isEmpty()) {
+        t.points.clear();
+        t.step = TrackStep;
+    } else {
+        return;
+    }
+    if (unit == m_unit)
+        m_scene->setTrack(t.points, !unit->isReplay());
 }
 
 void Map3D::rebuild()

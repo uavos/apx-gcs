@@ -40,7 +40,6 @@ Item {
     readonly property var unit: apx.fleet.current
     readonly property var vm: unit ? unit.mandala : null
     readonly property var unitPos: unit ? unit.coordinate : QtPositioning.coordinate()
-    onUnitChanged: view.clearTrack()
 
     // the view is opened on what the flat map shows
     property bool placed: false

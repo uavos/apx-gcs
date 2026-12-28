@@ -21,8 +21,11 @@ A panel that opens in that corner (a chart, the elevation profile) comes under t
   and the start of its approach.
 - **Aircraft**: the unit chosen, at its height above the sea, turned by its attitude. It is never
   drawn smaller than it can be made out.
-- **Track**: the path flown since the view was opened, with its shadow on the ground and a
-  curtain down to it.
+- **Track**: the path flown, with its shadow on the ground and a curtain down to it. It is
+  written by the plugin from the start of the program, for every unit, whether the view is shown
+  or not: the view opened later shows the whole of it. A path that gets too long is made
+  coarser, not shorter. It is forgotten when the path of the unit is reset. Of a telemetry
+  record played, the whole flight is shown.
 
 Altitudes of waypoints that are not above the sea are counted from the height of the home the
 unit reports. Until it is known, the mission is put on the ground where it starts.
@@ -72,7 +75,7 @@ The software renderer of Qt Quick draws nothing of it.
 - `Map3DView`: the camera, the choice of tiles as fine as the screen shows them, the mission
   and the track as lines.
 - `Map3DRenderer`: drawing.
-- `Map3D`: the plugin, reads the mission of the unit chosen. It has no settings and is not
-  listed with the tools.
+- `Map3D`: the plugin, reads the mission of the unit chosen and writes the paths flown. It has
+  no settings and is not listed with the tools.
 - The button is put into the main view with `ui.main.add(item, GroundControl.Layout.Corner)`:
   a row over the panels of `MainLayout.qml`.

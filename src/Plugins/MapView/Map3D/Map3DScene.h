@@ -64,6 +64,14 @@ struct Map3DPoint
     bool selected{};
 };
 
+// a point of the path flown
+struct Map3DTrackPoint
+{
+    double lat{};
+    double lon{};
+    float hmsl{}; // [m] above the sea, NaN when it is not known
+};
+
 class Map3DScene : public QObject
 {
     Q_OBJECT
@@ -90,6 +98,26 @@ public:
         emit changed();
     }
 
+    // The path flown by the unit shown. Written by the plugin all the time, whether a view
+    // is there or not: a view opened later shows the whole of it
+    QList<Map3DTrackPoint> track;
+    // it ends where the aircraft is now; not so with a record played: that is the whole flight
+    bool trackLive{true};
+
+    void setTrack(const QList<Map3DTrackPoint> &v, bool live)
+    {
+        track = v;
+        trackLive = live;
+        emit trackChanged(false);
+    }
+    void appendTrack(const Map3DTrackPoint &v)
+    {
+        track.append(v);
+        emit trackChanged(true);
+    }
+
 signals:
     void changed();
+    // appended: one point more at the end, the others are as they were
+    void trackChanged(bool appended);
 };

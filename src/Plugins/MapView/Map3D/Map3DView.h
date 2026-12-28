@@ -106,7 +106,7 @@ class Map3DView : public QQuickRhiItem
     Q_PROPERTY(double unitPitch READ unitPitch WRITE setUnitPitch NOTIFY unitChanged)
     Q_PROPERTY(double unitYaw READ unitYaw WRITE setUnitYaw NOTIFY unitChanged)
     Q_PROPERTY(bool unitVisible READ unitVisible WRITE setUnitVisible NOTIFY unitChanged)
-    // the path flown is drawn
+    // the path flown is drawn: the one of the scene, written whether the view is there or not
     Q_PROPERTY(bool track READ track WRITE setTrack NOTIFY trackChanged)
 
     // marks to put over the view: [{lat, lon, hmsl, title, kind, index, selected}],
@@ -181,7 +181,6 @@ public:
     Q_INVOKABLE QGeoCoordinate coordinateAtLevel(double x, double y, double hmsl);
     // height of the ground above the sea [m], NaN when it is not known yet
     Q_INVOKABLE double groundHeight(double lat, double lon);
-    Q_INVOKABLE void clearTrack();
     // everything is loaded anew: the renderer lost what it had
     Q_INVOKABLE void reload();
 
@@ -272,18 +271,19 @@ private:
     double m_routeY{};
     void rebuildRoute();
 
-    // the path flown
+    // the path flown, as the scene has it
     struct TrackPoint
     {
         double x, y; // plane
-        float h;     // [m] above the sea
+        float h;     // [m] above the sea, NaN when not known
         float ground; // [m], NaN when not known
     };
     QList<TrackPoint> m_trackPoints;
+    void readTrack(bool appended);
     double m_unitX{};
     double m_unitY{};
     bool m_unitDirty{};
-    void trackUnit();
+    void placeUnit();
     void rebuildUnit();
     double unitHeight();
 

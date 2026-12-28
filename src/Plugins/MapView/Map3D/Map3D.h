@@ -75,4 +75,17 @@ private:
     MissionGroup *group(const QString &kind) const;
     MissionItem *item(const QString &kind, int index) const;
     void select(MissionItem *it);
+
+    // The paths flown, of every unit, written from the start of the program: the view is
+    // made when it is looked at, and shows what was flown before that too.
+    // A path too long is made coarser, not shorter
+    struct Track
+    {
+        QList<Map3DTrackPoint> points;
+        double step{}; // [m] between the points
+    };
+    QHash<Unit *, Track> m_tracks;
+    void watchUnit(Unit *unit);
+    void trackUnit(Unit *unit);
+    void trackPath(Unit *unit);
 };

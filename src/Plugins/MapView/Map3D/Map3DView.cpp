@@ -39,10 +39,6 @@ constexpr double TiltMax = 85;
 constexpr int MaxLeaves = 280;     // tiles drawn
 constexpr double TexelSize = 1.5;  // [px] of the screen a point of the map may take
 
-constexpr int TrackMax = 1500;     // points of the path flown
-constexpr double TrackStep = 20;   // [m] between them
-constexpr double TrackJump = 5000; // [m] farther is another flight
-
 const QColor ColorOutline(0, 0, 0, 215);
 const QColor ColorDrop(255, 255, 255, 235);
 const QColor ColorTrack(255, 92, 244);
@@ -306,10 +302,13 @@ void Map3DView::setScene(QObject *v)
     if (m_scene)
         m_scene->disconnect(this);
     m_scene = scene;
-    if (m_scene)
+    if (m_scene) {
         connect(m_scene, &Map3DScene::changed, this, &Map3DView::rebuildRoute);
+        connect(m_scene, &Map3DScene::trackChanged, this, &Map3DView::readTrack);
+    }
     emit sceneChanged();
     rebuildRoute();
+    readTrack(false);
 }
 
 void Map3DView::setCachePath(const QString &v)
@@ -456,7 +455,7 @@ void Map3DView::setUnitCoordinate(const QGeoCoordinate &v)
     if (m_unitCoordinate == v)
         return;
     m_unitCoordinate = v;
-    trackUnit();
+    placeUnit();
     emit unitChanged();
 }
 
@@ -465,7 +464,7 @@ void Map3DView::setUnitHmsl(double v)
     if (m_unitHmsl == v)
         return;
     m_unitHmsl = v;
-    trackUnit();
+    placeUnit();
     emit unitChanged();
 }
 
@@ -501,7 +500,7 @@ void Map3DView::setUnitVisible(bool v)
     if (m_unitVisible == v)
         return;
     m_unitVisible = v;
-    trackUnit();
+    placeUnit();
     emit unitChanged();
 }
 
@@ -510,16 +509,27 @@ void Map3DView::setTrack(bool v)
     if (m_track == v)
         return;
     m_track = v;
-    if (!v)
-        m_trackPoints.clear();
     m_unitDirty = true;
     emit trackChanged();
     refresh();
 }
 
-void Map3DView::clearTrack()
+// the path of the scene, in the plane; the ground under it is found when it is drawn
+void Map3DView::readTrack(bool appended)
 {
-    m_trackPoints.clear();
+    const QList<Map3DTrackPoint> none;
+    const auto &track = m_scene ? m_scene->track : none;
+    auto point = [](const Map3DTrackPoint &p) {
+        return TrackPoint{mercX(p.lon), mercY(p.lat), p.hmsl, (float) qQNaN()};
+    };
+    if (appended && track.size() == m_trackPoints.size() + 1) {
+        m_trackPoints.append(point(track.constLast()));
+    } else {
+        m_trackPoints.clear();
+        m_trackPoints.reserve(track.size() + 16);
+        for (const auto &p : track)
+            m_trackPoints.append(point(p));
+    }
     m_unitDirty = true;
     refresh();
 }
@@ -534,7 +544,7 @@ double Map3DView::unitHeight()
     return h;
 }
 
-void Map3DView::trackUnit()
+void Map3DView::placeUnit()
 {
     m_unitDirty = true;
     refresh();
@@ -542,25 +552,6 @@ void Map3DView::trackUnit()
         return;
     m_unitX = mercX(m_unitCoordinate.longitude());
     m_unitY = mercY(m_unitCoordinate.latitude());
-    if (!m_track)
-        return;
-
-    const float h = unitHeight();
-    if (!m_trackPoints.isEmpty()) {
-        const auto &p = m_trackPoints.constLast();
-        const double k = mercScale(m_unitY);
-        const double dx = (m_unitX - p.x) * k, dy = (m_unitY - p.y) * k, dh = h - p.h;
-        const double d = std::sqrt(dx * dx + dy * dy + dh * dh);
-        if (d > TrackJump)
-            m_trackPoints.clear();
-        else if (d < TrackStep)
-            return;
-    }
-    float g;
-    const bool known = m_terrain->height(m_unitX, m_unitY, &g);
-    m_trackPoints.append({m_unitX, m_unitY, h, known ? g : (float) qQNaN()});
-    if (m_trackPoints.size() > TrackMax)
-        m_trackPoints.remove(0, TrackMax / 5);
 }
 
 // the path flown with its shadow and a curtain down to the ground, the height of the aircraft
@@ -574,6 +565,8 @@ void Map3DView::rebuildUnit()
         const float h = unitHeight();
         float g;
         const bool known = m_terrain->height(m_unitX, m_unitY, &g);
+        // the path ends at the aircraft, when it is the path of its flight now
+        const bool live = !m_scene || m_scene->trackLive;
 
         struct P
         {
@@ -587,9 +580,16 @@ void Map3DView::rebuildUnit()
             float pg;
             if (std::isnan(p.ground) && m_terrain->height(p.x, p.y, &pg, true))
                 p.ground = pg;
-            pts.append({QVector3D(p.x - m_unitX, p.y - m_unitY, p.h), p.ground});
+            // not under the ground, as the aircraft; on it when the height was not told
+            float ph = p.h;
+            if (!std::isnan(p.ground))
+                ph = std::isnan(ph) ? p.ground + 0.5f : qMax(ph, p.ground + 0.5f);
+            if (std::isnan(ph))
+                continue;
+            pts.append({QVector3D(p.x - m_unitX, p.y - m_unitY, ph), p.ground});
         }
-        pts.append({QVector3D(0, 0, h), known ? g : (float) qQNaN()});
+        if (live)
+            pts.append({QVector3D(0, 0, h), known ? g : (float) qQNaN()});
 
         if (m_track && pts.size() > 1) {
             QColor veil = ColorTrack;
