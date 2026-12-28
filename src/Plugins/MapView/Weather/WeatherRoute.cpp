@@ -266,10 +266,10 @@ RouteResult computeRoute(const QList<RouteLeg> &legs,
         for (int i = 1; i < p.size(); ++i)
             legLen += p.at(i - 1).distanceTo(p.at(i));
         double legPos = 0;
-        // the autopilot commands the waypoint altitude at the leg start,
-        // with the altitude tracking it changes linearly along the leg
+        // A straight line from the altitude of the waypoint before to the altitude of
+        // this one, as the elevation map draws the route and checks it against the terrain
         auto altAt = [&](double pos) {
-            return (leg.atrack && legLen > 0) ? altPrev + (alt - altPrev) * pos / legLen : alt;
+            return legLen > 0 ? altPrev + (alt - altPrev) * pos / legLen : alt;
         };
         double az = 0;
         for (int i = 1; i < p.size(); ++i) {

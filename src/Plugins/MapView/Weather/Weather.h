@@ -114,6 +114,12 @@ private:
     QList<QPointer<Waypoint>> _wps; // the waypoints of the legs
     double _refHmsl{0}; // mission reference altitude (home), m MSL
     bool _refValid{false};
+
+    // The elevation map plugin and what it keeps of the mission, when it is there and
+    // works. Asked by names: the plugins are not linked together
+    QPointer<QObject> _elevation;
+    QPointer<QObject> _missionTerrain;
+    void bindTerrain();
     double _terrainMin{qQNaN()};
 
     QList<ForecastNode> _nodes;
@@ -160,6 +166,8 @@ private:
 
 private slots:
     void onEnabledChanged();
+    void onElevationChanged();
+    void onTerrainChanged();
     void rebuild();
     void onReply();
     void onRainReply();

@@ -22,6 +22,7 @@
 #include "Weather.h"
 
 #include <App/App.h>
+#include <App/AppRoot.h>
 #include <Fleet/Fleet.h>
 #include <Fleet/Unit.h>
 #include <Mission/MissionGroup.h>
@@ -285,11 +286,52 @@ void Weather::bindUnit()
         auto wp = qobject_cast<Waypoint *>(wps->child(i));
         if (!wp)
             continue;
-        for (auto f : {wp->f_altitude, wp->f_amsl, wp->f_atrack})
+        for (auto f : {wp->f_altitude, wp->f_amsl})
             connect(f, &Fact::valueChanged, _watcher, [this]() { scheduleRebuild(); });
     }
     if (auto ref = refFact())
         connect(ref, &Fact::valueChanged, _watcher, [this]() { scheduleRebuild(); });
+    bindTerrain();
+    scheduleRebuild();
+}
+
+// The elevation map keeps the height the altitudes of the mission are counted from (the
+// start: the runway, the home), for its chart and its checks of the route against the
+// terrain. While that plugin works it is taken from there, so both plugins put the route at
+// the same altitudes
+void Weather::bindTerrain()
+{
+    if (_missionTerrain) {
+        disconnect(_missionTerrain, nullptr, this, nullptr);
+        _missionTerrain = nullptr;
+    }
+    if (!_elevation) {
+        auto tools = AppRoot::instance() ? AppRoot::instance()->f_tools : nullptr;
+        _elevation = tools ? tools->child("elevationmap") : nullptr;
+        if (_elevation)
+            connect(_elevation, SIGNAL(activeChanged()), this, SLOT(onElevationChanged()));
+    }
+    if (!_elevation || !_elevation->property("active").toBool() || !_unit || !_unit->f_mission)
+        return;
+    QObject *mission = _unit->f_mission;
+    QObject *terrain = nullptr;
+    QMetaObject::invokeMethod(_elevation,
+                              "missionTerrain",
+                              Q_RETURN_ARG(QObject *, terrain),
+                              Q_ARG(QObject *, mission));
+    _missionTerrain = terrain;
+    if (_missionTerrain)
+        connect(_missionTerrain, SIGNAL(startElevationChanged()), this, SLOT(onTerrainChanged()));
+}
+
+void Weather::onElevationChanged()
+{
+    bindTerrain();
+    scheduleRebuild();
+}
+
+void Weather::onTerrainChanged()
+{
     scheduleRebuild();
 }
 
@@ -327,6 +369,14 @@ bool Weather::buildRoute()
         _refHmsl = ref->value().toDouble();
         _refValid = std::isfinite(_refHmsl) && _refHmsl != 0;
     }
+    // the start height of the elevation map goes before it, see bindTerrain()
+    if (_missionTerrain) {
+        const double start = _missionTerrain->property("startElevation").toDouble();
+        if (std::isfinite(start)) {
+            _refHmsl = start;
+            _refValid = true;
+        }
+    }
     auto wps = _unit->f_mission->f_wp;
     for (int i = 0; i < wps->size(); ++i) {
         auto wp = qobject_cast<Waypoint *>(wps->child(i));
@@ -336,7 +386,6 @@ bool Weather::buildRoute()
         leg.path = wp->geoPath(); // from the previous waypoint (or the start point) to this one
         leg.alt = wp->f_altitude->value().toDouble();
         leg.amsl = wp->f_amsl->value().toBool();
-        leg.atrack = wp->f_atrack->value().toBool();
         _legs.append(leg);
         _wps.append(wp);
     }
@@ -617,7 +666,8 @@ void Weather::compute()
         clear();
         return;
     }
-    // altitude reference for AGL waypoints: home, or the model terrain at the start
+    // altitude reference for AGL waypoints: the start height of the elevation map, home,
+    // or the model terrain at the start
     const double ref = _refValid ? _refHmsl : (_nodes.isEmpty() ? 0 : _nodes.first().elevation);
     const qint64 depart = departEpoch();
     double ias = f_airspeed->value().toDouble();

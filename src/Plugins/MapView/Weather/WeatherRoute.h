@@ -33,7 +33,6 @@ struct RouteLeg
     QGeoPath path;
     double alt{0}; // waypoint altitude
     bool amsl{false};
-    bool atrack{false}; // linear altitude control along the leg
 };
 
 struct RouteResult
