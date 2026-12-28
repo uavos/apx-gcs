@@ -52,6 +52,8 @@ struct TileMap
     bool night;
     QPointer<QObject> owner{}; // External: the object of the plugin that gives the tiles
     bool hidden{};             // taken away: its index stays, it is listed and drawn no more
+    QString folder{};          // folder its tiles are kept in, where it is not named by the type
+    bool local{};              // Address: of this computer, asked in Offline mode too
 
     QString id() const { return provider + '-' + type; }
     int layers() const { return kind == Address || kind == Esri ? 1 + over.size() : 1; }
@@ -91,6 +93,13 @@ const QList<TileKey> &keys();
 //   {bbox-epsg-3857}   bounds of the tile in metres (WMS)
 // Written as {$z} and ${z} too, the names in any case; what is not known is left as it is.
 QString address(const QString &pattern, int zoom, quint32 x, quint32 y);
+
+// an address as the user gave it, made whole: a path is a file, no scheme is http
+QString addressOf(const QString &text);
+// what is wrong with an address of the user's, empty when tiles can be asked with it
+QString addressError(const QString &pattern);
+// an address of this computer: files, a server on it
+bool addressLocal(const QString &pattern);
 
 // name of a provider or of a map type, made of any text: a-z, 0-9 and dashes
 QString name(const QString &text);

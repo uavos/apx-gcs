@@ -21,6 +21,9 @@
  */
 #include "TileMaps.h"
 
+#include <QHostAddress>
+#include <QUrl>
+
 // Addresses and credits are each provider's own, as read for GCX (plugins/map/tiles):
 // - EOX: Sentinel-2 cloudless of 2016, CC BY 4.0, no key; the later years are CC BY-NC-SA
 // - Esri: its servers for applications, with a key of the user's. The public addresses that
@@ -295,6 +298,23 @@ static const QRegularExpression &braces()
     return re;
 }
 
+QString TileMaps::addressOf(const QString &text)
+{
+    QString s = text.trimmed();
+    if (s.isEmpty())
+        return s;
+    // braces of an address copied as a link
+    s.replace(QStringLiteral("%7B"), QStringLiteral("{"), Qt::CaseInsensitive);
+    s.replace(QStringLiteral("%7D"), QStringLiteral("}"), Qt::CaseInsensitive);
+    if (QDir::isAbsolutePath(s)) {
+        s = QDir::fromNativeSeparators(s);
+        return QStringLiteral("file://") + (s.startsWith('/') ? "" : "/") + s;
+    }
+    if (!s.contains("://"))
+        s.prepend("http://");
+    return s;
+}
+
 QString TileMaps::address(const QString &pattern, int zoom, quint32 x, quint32 y)
 {
     QString out;
@@ -353,6 +373,41 @@ QString TileMaps::address(const QString &pattern, int zoom, quint32 x, quint32 y
     }
     out += QStringView(pattern).mid(pos);
     return out;
+}
+
+QString TileMaps::addressError(const QString &pattern)
+{
+    if (pattern.trimmed().isEmpty())
+        return QObject::tr("address is not set");
+
+    // the tile is told by its zoom, column and row, by its quadkey or by its bounds
+    quint32 parts = 0;
+    const auto has = [&parts](Part v) { return (parts & (1u << int(v))) != 0; };
+    auto it = braces().globalMatch(pattern);
+    while (it.hasNext())
+        parts |= 1u << int(part(it.next().captured(1)));
+    const bool row = has(Part::Y) || has(Part::YSouth);
+    if (!(has(Part::Zoom) && has(Part::X) && row) && !has(Part::Quad) && !has(Part::Bounds))
+        return QObject::tr("address has no {z}, {x} and {y} of a tile");
+
+    // as a tile is asked: braces are no part of an address
+    const QUrl url(address(pattern, 1, 0, 0));
+    static const QStringList schemes{"http", "https", "file"};
+    if (!url.isValid() || !schemes.contains(url.scheme()) || (url.host().isEmpty() && !url.isLocalFile()))
+        return QObject::tr("address is not of a tile server");
+    return {};
+}
+
+bool TileMaps::addressLocal(const QString &pattern)
+{
+    const QUrl url(address(pattern, 1, 0, 0));
+    if (url.isLocalFile())
+        return true;
+    const auto host = url.host().toLower();
+    if (host == "localhost")
+        return true;
+    const QHostAddress address(host);
+    return !address.isNull() && address.isLoopback();
 }
 
 QString TileMaps::name(const QString &text)

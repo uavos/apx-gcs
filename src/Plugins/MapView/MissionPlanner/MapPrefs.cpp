@@ -30,8 +30,9 @@ static const QString keysPrefix = QStringLiteral("tiles/");
 MapPrefs::MapPrefs(Fact *parent)
     : Fact(parent, "prefs", tr("Preferences"), tr("Map view settings"), Action | IconOnly, "wrench")
 {
-    // Offline mode and the maps in files are facts of the tiles loader, shown here with the
-    // rest of the map settings: bound as its plugin is loaded, their values stay where they were
+    // Offline mode, the maps in files and the tile servers are facts of the tiles loader, shown
+    // here with the rest of the map settings: bound as its plugin is loaded, their values stay
+    // where they were
     f_offline = new Fact(this, "offline");
     f_offline->setVisible(false);
 
@@ -82,6 +83,9 @@ MapPrefs::MapPrefs(Fact *parent)
     f_pmtiles = new Fact(this, "pmtiles", "", "", Group);
     f_pmtiles->setVisible(false);
 
+    f_servers = new Fact(this, "servers", "", "", Group);
+    f_servers->setVisible(false);
+
     auto tools = AppRoot::instance()->f_tools;
     connect(tools, &Fact::itemInserted, this, &MapPrefs::updateLoader);
     connect(tools, &Fact::itemRemoved, this, &MapPrefs::updateLoader);
@@ -99,6 +103,7 @@ void MapPrefs::updateLoader()
     };
     bind(f_offline);
     bind(f_pmtiles);
+    bind(f_servers);
 }
 
 void MapPrefs::updateKeys()

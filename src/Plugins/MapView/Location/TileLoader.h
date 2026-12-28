@@ -62,6 +62,11 @@ public:
     Fact *f_pmtiles_folder;
     Fact *f_pmtiles_folders; // paths of the folders, kept with the settings
 
+    // maps of the tile servers the user gave the address of
+    Fact *f_servers;
+    Fact *f_servers_add;
+    Fact *f_servers_list; // the servers, kept with the settings
+
     // map settings, set by the map view
     // names not known are resolved to what there is: the first provider, its first type
     Q_INVOKABLE void setMap(QString provider, QString type);
@@ -233,6 +238,49 @@ private:
     void setFolderPaths(const QStringList &paths);
     bool scanFolder(const QString &path);
 
+    // Tile servers of the user: a server is a provider under the name given, with the map
+    // type "map". Tiles are asked by the address given, see TileMaps::address.
+    struct Server
+    {
+        QString name;
+        QString address;
+        QString over; // address of the tiles drawn over the map, may be empty
+        int zoom{};
+        QString credit;
+
+        bool operator==(const Server &other) const
+        {
+            return name == other.name && address == other.address && over == other.over
+                   && zoom == other.zoom && credit == other.credit;
+        }
+    };
+    struct ServerFields
+    {
+        Fact *address;
+        Fact *over;
+        Fact *zoom;
+        Fact *credit;
+    };
+    QHash<QString, int> _serverMaps;            // map by name
+    QHash<QString, Fact *> _serverFacts;        // entry in the menu by name
+    QHash<QString, ServerFields> _serverFields; // by name
+    Fact *f_servers_name;                       // the form of a server to add
+    ServerFields _serverForm;
+    bool _serverShown{}; // fields are set by us, not edited
+    QList<Server> servers() const;
+    void setServers(const QList<Server> &list);
+    static ServerFields serverFields(Fact *parent);
+    static Server serverOf(const QString &name, const ServerFields &fields);
+    void showServer(const Server &server, const ServerFields &fields);
+    // what is wrong with a server, empty when its tiles can be asked
+    static QString serverError(const Server &server);
+    // the map of a server; false when the server is not one to ask
+    bool serverMap(const Server &server, TileMap *tmap) const;
+    void addServerFact(const Server &server);
+    void serverEdited(const QString &name);
+    // tiles kept of an address that is asked no more
+    void removeKept(const QString &path);
+
     // Tiles kept on disk are held to the limit, each provider apart:
     // over it, those looked at the longest ago are removed
     QHash<QString, qint64> _written; // [bytes] by provider, since its folder was looked over
@@ -313,7 +361,8 @@ private:
     QHash<quint64, qint64> _refreshTried; // [ms] since epoch, not tried again at once
     static bool network(const TileMap &map)
     {
-        return map.kind == TileMap::Address || map.kind == TileMap::Esri || map.kind == TileMap::Google;
+        return (map.kind == TileMap::Address && !map.local) || map.kind == TileMap::Esri
+               || map.kind == TileMap::Google;
     }
     // an image as the map view reads it: WebP and AVIF made PNG, where the system reads them.
     // Empty when the data is no image
@@ -337,6 +386,8 @@ private slots:
     void pickFolder();
     void syncFolders();
     void scanFolders();
+    void addServer();
+    void syncServers();
     void trimCaches();
 
     // answers of a plugin that gives the tiles of its maps

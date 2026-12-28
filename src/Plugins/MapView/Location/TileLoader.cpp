@@ -23,6 +23,7 @@
 #include <App/AppLog.h>
 #include <App/AppSecrets.h>
 #include <Fact/Fact.h>
+#include <QCryptographicHash>
 #include <QFileDialog>
 #include <QImage>
 #include <QImageReader>
@@ -51,6 +52,9 @@
 #define REFUSED_PAUSE 10000  // [ms] a server that refused is not asked again for this long
 
 #define FOLDER_SCAN_DELAY 2000 // [ms] a folder is read once nothing is written there for this long
+
+#define SERVER_ZOOM 19     // deepest zoom of a tile server, where the user says none
+#define SERVER_ZOOM_MAX 22
 
 // Esri's servers for applications, a tile is asked with the key: images and static tiles
 static const QString ESRI_IMAGES = QStringLiteral(
@@ -124,7 +128,46 @@ TileLoader::TileLoader(Fact *parent)
     connect(&_watcher, &QFileSystemWatcher::directoryChanged, &_scanTimer, qOverload<>(&QTimer::start));
     connect(&_watcher, &QFileSystemWatcher::fileChanged, &_scanTimer, qOverload<>(&QTimer::start));
 
-    // Offline mode and the maps in files are shown with the map view settings, see MapPrefs.
+    // maps of tile servers the user gives the address of
+    f_servers = new Fact(this,
+                         "servers",
+                         tr("Tile servers"),
+                         tr("Maps of tile servers given by address"),
+                         Group,
+                         "server-network");
+    f_servers_add = new Fact(f_servers,
+                             "add",
+                             tr("Add server"),
+                             tr("Add a map of a tile server to the providers"),
+                             Group,
+                             "plus");
+    f_servers_name = new Fact(f_servers_add,
+                              "sname",
+                              tr("Name"),
+                              tr("Name of the map in the providers"),
+                              Text,
+                              "rename-box");
+    _serverForm = serverFields(f_servers_add);
+    auto f_servers_apply = new Fact(f_servers_add,
+                                    "apply",
+                                    tr("Add"),
+                                    "",
+                                    Action | Apply | ShowDisabled);
+    f_servers_apply->setEnabled(false);
+    const auto filled = [this, f_servers_apply]() {
+        f_servers_apply->setEnabled(!f_servers_name->text().trimmed().isEmpty()
+                                    && !_serverForm.address->text().trimmed().isEmpty());
+    };
+    connect(f_servers_name, &Fact::textChanged, this, filled);
+    connect(_serverForm.address, &Fact::textChanged, this, filled);
+    connect(f_servers_apply, &Fact::triggered, this, &TileLoader::addServer);
+
+    f_servers_list = new Fact(f_servers, "list", "", "", Text | PersistentValue);
+    f_servers_list->setVisible(false);
+    connect(f_servers_list, &Fact::valueChanged, this, &TileLoader::syncServers, Qt::QueuedConnection);
+
+    // Offline mode, the maps in files and the tile servers are shown with the map view
+    // settings, see MapPrefs.
     // The menu of the loader is listed in the tools for the entries of other plugins only:
     // their items and their actions, which are kept apart from the items
     const auto entries = [this]() { return size() + static_cast<int>(actions().size()); };
@@ -911,6 +954,312 @@ bool TileLoader::scanFolder(const QString &path)
     return true;
 }
 
+// tile servers of the user
+
+TileLoader::ServerFields TileLoader::serverFields(Fact *parent)
+{
+    ServerFields fields;
+    fields.address = new Fact(parent,
+                              "address",
+                              tr("Address"),
+                              tr("Address of a tile, with {z}, {x} and {y} where the tile is told"),
+                              Text,
+                              "link-variant");
+    fields.over = new Fact(parent,
+                           "over",
+                           tr("Names address"),
+                           tr("Address of the tiles drawn over the map: names and roads, may be empty"),
+                           Text,
+                           "layers");
+    fields.zoom = new Fact(parent,
+                           "zoom",
+                           tr("Max zoom"),
+                           tr("Deepest zoom the server has, the map is shown enlarged past it"),
+                           Int,
+                           "magnify-plus-outline");
+    fields.zoom->setMin(1);
+    fields.zoom->setMax(SERVER_ZOOM_MAX);
+    fields.zoom->setValue(SERVER_ZOOM);
+    fields.credit = new Fact(parent,
+                             "credit",
+                             tr("Credit"),
+                             tr("Credit of the map, shown on it"),
+                             Text,
+                             "copyright");
+    return fields;
+}
+
+TileLoader::Server TileLoader::serverOf(const QString &name, const ServerFields &fields)
+{
+    Server server;
+    server.name = name;
+    server.address = TileMaps::addressOf(fields.address->text());
+    server.over = TileMaps::addressOf(fields.over->text());
+    server.zoom = qBound(1, fields.zoom->value().toInt(), SERVER_ZOOM_MAX);
+    server.credit = fields.credit->text().trimmed();
+    return server;
+}
+
+void TileLoader::showServer(const Server &server, const ServerFields &fields)
+{
+    _serverShown = true;
+    fields.address->setValue(server.address);
+    fields.over->setValue(server.over);
+    fields.zoom->setValue(server.zoom);
+    fields.credit->setValue(server.credit);
+    _serverShown = false;
+}
+
+QString TileLoader::serverError(const Server &server)
+{
+    if (server.name.isEmpty())
+        return tr("name is not set");
+    const auto error = TileMaps::addressError(server.address);
+    if (!error.isEmpty() || server.over.isEmpty())
+        return error;
+    return TileMaps::addressError(server.over);
+}
+
+QList<TileLoader::Server> TileLoader::servers() const
+{
+    QList<Server> list;
+    QStringList names;
+    const auto items = QJsonDocument::fromJson(f_servers_list->value().toString().toUtf8()).array();
+    for (const auto &i : items) {
+        const auto v = i.toObject();
+        Server server;
+        server.name = TileMaps::name(v.value("name").toString());
+        if (server.name.isEmpty() || names.contains(server.name))
+            continue;
+        names.append(server.name);
+        server.address = v.value("address").toString();
+        server.over = v.value("over").toString();
+        server.zoom = qBound(1, v.value("zoom").toInt(SERVER_ZOOM), SERVER_ZOOM_MAX);
+        server.credit = v.value("credit").toString();
+        list.append(server);
+    }
+    return list;
+}
+
+void TileLoader::setServers(const QList<Server> &list)
+{
+    QJsonArray items;
+    for (const auto &server : list) {
+        QJsonObject v;
+        v.insert("name", server.name);
+        v.insert("address", server.address);
+        v.insert("over", server.over);
+        v.insert("zoom", server.zoom);
+        v.insert("credit", server.credit);
+        items.append(v);
+    }
+    f_servers_list->setValue(
+        items.isEmpty() ? QString() : QString::fromUtf8(QJsonDocument(items).toJson(QJsonDocument::Compact)));
+    syncServers();
+}
+
+bool TileLoader::serverMap(const Server &server, TileMap *tmap) const
+{
+    if (!serverError(server).isEmpty())
+        return false;
+
+    tmap->provider = server.name;
+    tmap->type = "map";
+    tmap->title = server.name;
+    tmap->kind = TileMap::Address;
+    tmap->source = server.address;
+    tmap->over = server.over.isEmpty() ? QStringList() : QStringList{server.over};
+    tmap->attribution = server.credit.toHtmlEscaped();
+    tmap->maxZoom = server.zoom;
+    tmap->night = false;
+
+    // files and a server of this computer are asked in Offline mode too, and are not kept
+    // once more; the tiles of any other server are kept as those of the loader's own maps
+    tmap->local = TileMaps::addressLocal(server.address)
+                  && (server.over.isEmpty() || TileMaps::addressLocal(server.over));
+    tmap->keep = tmap->local ? TileKeep::None : TileKeep::Cache;
+
+    // kept apart for every address and zoom: tiles of another are never shown for these
+    const auto what = server.address + '\n' + server.over + '\n' + QString::number(server.zoom);
+    tmap->folder = QString::fromLatin1(
+        QCryptographicHash::hash(what.toUtf8(), QCryptographicHash::Sha1).toHex().left(12));
+    return true;
+}
+
+void TileLoader::syncServers()
+{
+    // the servers of the settings are the providers there are
+    bool changed = false;
+    QStringList names;
+    const auto list = servers();
+    for (const auto &server : list) {
+        TileMap tmap;
+        if (!serverMap(server, &tmap))
+            continue;
+
+        const auto known = _serverMaps.constFind(server.name);
+        if (known == _serverMaps.constEnd()) {
+            if (providerTaken(server.name)) {
+                apxConsoleW() << tr("Map provider exists already").append(':') << server.name;
+                continue;
+            }
+            const int m = addMap(tmap);
+            if (m < 0) {
+                apxMsgW() << tr("Tile server").append(':') << server.name
+                          << tr("there is no place for more maps");
+                continue;
+            }
+            names.append(server.name);
+            _serverMaps.insert(server.name, m);
+            addServerFact(server);
+            apxMsg() << tr("Map provider added").append(':') << server.name;
+            changed = true;
+            continue;
+        }
+        names.append(server.name);
+
+        const int m = known.value();
+        auto &now = _maps[m];
+        if (now.folder == tmap.folder && now.attribution == tmap.attribution)
+            continue;
+
+        // edited. Tiles of another address or zoom: those asked and those kept are dropped
+        QString kept;
+        const bool tiles = now.folder != tmap.folder;
+        if (tiles && now.keeps())
+            kept = mapPath(m);
+        now = tmap;
+        if (tiles) {
+            _versions.remove(m);
+            _down.remove(m);
+            reset();
+        }
+        if (!kept.isEmpty())
+            removeKept(kept);
+        if (m == _map)
+            emit mapChanged();
+        changed = true;
+    }
+
+    // servers listed no more
+    const auto listed = _serverMaps.keys();
+    for (const auto &name : listed) {
+        if (names.contains(name))
+            continue;
+        const int m = _serverMaps.take(name);
+        const QString kept = _maps.at(m).keeps() ? mapPath(m) : QString();
+        dropMap(m);
+        if (!kept.isEmpty())
+            removeKept(kept);
+        _serverFields.remove(name);
+        if (auto f = _serverFacts.take(name))
+            f->deleteFact();
+        changed = true;
+    }
+
+    if (changed)
+        emit mapsChanged();
+}
+
+void TileLoader::addServerFact(const Server &server)
+{
+    const auto name = server.name;
+    static int count = 0; // names are never used twice
+    auto f = new Fact(f_servers, QString("server%1").arg(++count), name, "", Group, "server");
+
+    const auto fields = serverFields(f);
+    showServer(server, fields);
+    for (auto field : {fields.address, fields.over, fields.zoom, fields.credit})
+        connect(field, &Fact::valueChanged, this, [this, name]() { serverEdited(name); });
+
+    auto f_remove = new Fact(f,
+                             "remove",
+                             tr("Remove"),
+                             tr("Remove the map from the providers"),
+                             Action | Remove,
+                             "delete");
+    connect(f_remove, &Fact::triggered, this, [this, name]() {
+        // not from within the signal of the entry that is removed
+        QTimer::singleShot(0, this, [this, name]() {
+            auto list = servers();
+            list.removeIf([&name](const Server &server) { return server.name == name; });
+            setServers(list);
+        });
+    });
+
+    _serverFacts.insert(name, f);
+    _serverFields.insert(name, fields);
+}
+
+void TileLoader::serverEdited(const QString &name)
+{
+    if (_serverShown || !_serverFields.contains(name))
+        return;
+    const auto fields = _serverFields.value(name);
+
+    auto list = servers();
+    for (auto &server : list) {
+        if (server.name != name)
+            continue;
+        const auto edited = serverOf(name, fields);
+        if (edited == server)
+            return;
+        const auto error = serverError(edited);
+        if (!error.isEmpty()) {
+            // as it was
+            apxMsgW() << tr("Tile server").append(':') << name << error;
+            showServer(server, fields);
+            return;
+        }
+        server = edited;
+        setServers(list);
+        // the address as it is asked
+        showServer(edited, fields);
+        return;
+    }
+}
+
+void TileLoader::addServer()
+{
+    const auto server = serverOf(TileMaps::name(f_servers_name->text()), _serverForm);
+    auto error = serverError(server);
+    if (error.isEmpty() && providerTaken(server.name))
+        error = tr("Map provider exists already").append(": ") + server.name;
+    if (!error.isEmpty()) {
+        apxMsgW() << tr("Tile server").append(':') << error;
+        return;
+    }
+
+    auto list = servers();
+    list.append(server);
+    setServers(list);
+    if (!_serverMaps.contains(server.name)) {
+        // no place for it
+        list.removeLast();
+        setServers(list);
+        return;
+    }
+
+    // the form is empty for the next one
+    f_servers_name->setValue(QString());
+    Server empty;
+    empty.zoom = SERVER_ZOOM;
+    showServer(empty, _serverForm);
+}
+
+void TileLoader::removeKept(const QString &path)
+{
+    // of a server of the user only: maps/<provider>/<folder of the address>
+    if (!path.startsWith(cachePath() + '/'))
+        return;
+    // in a worker, there may be many
+    (void) QtConcurrent::run([path]() {
+        QDir(path).removeRecursively();
+        // the folder of the provider too, when nothing else is in it
+        QDir().rmdir(QFileInfo(path).absolutePath());
+    });
+}
+
 // tiles kept on disk
 
 void TileLoader::trimCaches()
@@ -1019,7 +1368,9 @@ QString TileLoader::mapPath(int map) const
         return s;
     };
     const auto &tmap = _maps.at(map);
-    return cachePath() + '/' + tmap.provider + '/' + capital(tmap.provider) + capital(tmap.type);
+    // a server of the user: a folder of its address
+    const auto folder = tmap.folder.isEmpty() ? capital(tmap.provider) + capital(tmap.type) : tmap.folder;
+    return cachePath() + '/' + tmap.provider + '/' + folder;
 }
 
 void TileLoader::sourceDown(int map, const QString &reason, bool refused)
@@ -1454,8 +1805,8 @@ void TileLoader::fetched()
         }
     }
 
-    // none there: past its coverage, or a zoom it has not
-    bool none = status == 404 || status == 204;
+    // none there: past its coverage, or a zoom it has not; a file that is not there
+    bool none = status == 404 || status == 204 || reply->error() == QNetworkReply::ContentNotFoundError;
 
     if (!none && error) {
         const auto reason = refusal(reply, data);
@@ -1480,11 +1831,14 @@ void TileLoader::fetched()
 
     if (none) {
         data.clear();
-    } else if (!isImage(data)) {
-        const auto reason = tr("Not an image");
-        sourceDown(m, reason);
-        failFlight(key, reason);
-        return;
+    } else {
+        data = readable(data);
+        if (data.isEmpty()) {
+            const auto reason = tr("Not an image");
+            sourceDown(m, reason);
+            failFlight(key, reason);
+            return;
+        }
     }
 
     // fresh for as long as the server says, a day where it says nothing. Never for good:
