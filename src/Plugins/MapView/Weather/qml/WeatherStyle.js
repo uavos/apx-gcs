@@ -39,6 +39,7 @@ var none = "#8E9AA6" // no forecast
 var sky = "#17324F"    // clear air on the cloud chart
 var cloud = "#EEF3F8"  // overcast
 var ground = "#4A4038" // under the terrain on the charts
+var groundLine = "#8A7A66" // the line of the terrain of the elevation map
 
 // colour scales: [value, "#rrggbb"], ascending
 var scales = [

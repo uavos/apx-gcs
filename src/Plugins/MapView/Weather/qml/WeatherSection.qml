@@ -28,13 +28,33 @@ import "WeatherStyle.js" as WS
 // The air along the route by the altitudes: the cloud cover or the temperature in colour,
 // the distance across and the altitude up, as the terrain elevation chart. Over it: the
 // terrain, the planned altitude line, the cloud base or the 0 °C level, the waypoints and
-// the aircraft when it is by the route. The values under the mouse are in the readout
+// the aircraft when it is by the route. The values under the mouse are in the readout.
+// The terrain is the one of the elevation map while that plugin works (WeatherTerrain.qml):
+// the same ground as on its chart. Where it has none, and without it, the ground is the one
+// of the forecast model: a height in every forecast place, kilometres apart, so only a hint
 Item {
     id: chart
 
     property var section: ({})   // Weather.section
     property int mode: WS.Clouds // WS.Clouds or WS.Temperature
     property real fs: Style.fontSize*0.9
+
+    // the mission of the unit, for the terrain of the elevation map, and the weather plugin
+    property var mission: null
+    property var weather: null
+    readonly property var elevationmap: (apx.tools && apx.tools.elevationmap) ? apx.tools.elevationmap : null
+    readonly property var terrain: terrainLoader.item
+
+    // height of the ground under the column [m MSL]
+    function groundAt(c)
+    {
+        if(terrain){
+            var v = terrain.elevationAt(distOf(c))
+            if(!isNaN(v))
+                return v
+        }
+        return section.ground[c]
+    }
 
     // the aircraft, zeros when there is no position
     property real planeLat: 0
@@ -96,7 +116,7 @@ Item {
             return ""
         var alt = section.alt[c]
         var text = (plane ? qsTr("Aircraft") + "  " : "") + WS.km(distOf(c)) + " km"
-        text += "   " + WS.num(h) + " m: " + (h < section.ground[c] ? qsTr("ground") : valueText(valueAt(c, h)))
+        text += "   " + WS.num(h) + " m: " + (h < groundAt(c) ? qsTr("ground") : valueText(valueAt(c, h)))
         text += "   " + qsTr("route") + " " + WS.num(alt) + " m: " + valueText(valueAt(c, alt))
         if(mode === WS.Temperature){
             if(WS.has(section.freezing[c]))
@@ -164,7 +184,7 @@ Item {
         return list
     }
 
-    onValuesChanged: { raster.requestPaint(); lines.requestPaint() }
+    onValuesChanged: { raster.requestPaint(); soil.requestPaint(); lines.requestPaint() }
 
     // altitude axis
     Repeater {
@@ -249,6 +269,68 @@ Item {
             }
         }
 
+        // the ground of the forecast model, where the elevation map has none
+        Canvas {
+            id: soil
+            anchors.fill: parent
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onPaint: {
+                var ctx = getContext("2d")
+                ctx.reset()
+                if(!chart.has)
+                    return
+                var s = chart.section, cols = chart.cols, t = chart.terrain
+                // the columns the elevation map has no ground for, in runs
+                var c = 0
+                ctx.fillStyle = WS.ground
+                while(c < cols){
+                    if(t && !isNaN(t.elevationAt(chart.distOf(c)))){
+                        ++c
+                        continue
+                    }
+                    var first = c
+                    while(c < cols && !(t && !isNaN(t.elevationAt(chart.distOf(c)))))
+                        ++c
+                    var last = c - 1
+                    // a run goes half a column out to its sides: to the edges of the plot,
+                    // or to where the ground of the elevation map goes on
+                    var x0 = first === 0 ? 0 : (chart.xOf(chart.distOf(first - 1)) + chart.xOf(chart.distOf(first))) / 2
+                    var x1 = last === cols - 1 ? width : (chart.xOf(chart.distOf(last)) + chart.xOf(chart.distOf(last + 1))) / 2
+                    ctx.beginPath()
+                    ctx.moveTo(x0, height)
+                    ctx.lineTo(x0, chart.yOf(s.ground[first]))
+                    for(var i = first; i <= last; ++i)
+                        ctx.lineTo(chart.xOf(chart.distOf(i)), chart.yOf(s.ground[i]))
+                    ctx.lineTo(x1, chart.yOf(s.ground[last]))
+                    ctx.lineTo(x1, height)
+                    ctx.closePath()
+                    ctx.fill()
+                }
+            }
+        }
+
+        // the terrain of the elevation map, see WeatherTerrain.qml
+        Loader {
+            id: terrainLoader
+            anchors.fill: parent
+            active: chart.has && chart.mission && chart.elevationmap && chart.elevationmap.active === true
+            source: active ? Qt.resolvedUrl("WeatherTerrain.qml") : ""
+            onLoaded: {
+                item.chart = chart
+                item.weather = Qt.binding(function(){ return chart.weather })
+                item.elevationmap = Qt.binding(function(){ return chart.elevationmap })
+                // the last: the items of the terrain are made with it
+                item.mission = Qt.binding(function(){ return chart.mission })
+                soil.requestPaint()
+            }
+            onItemChanged: soil.requestPaint()
+        }
+        Connections {
+            target: chart.terrain
+            function onChanged() { soil.requestPaint() }
+        }
+
         Canvas {
             id: lines
             anchors.fill: parent
@@ -279,19 +361,7 @@ Item {
                 ctx.reset()
                 if(!chart.has)
                     return
-                var s = chart.section, cols = chart.cols, c
-
-                // the terrain
-                ctx.fillStyle = WS.ground
-                ctx.beginPath()
-                ctx.moveTo(0, height)
-                ctx.lineTo(0, chart.yOf(s.ground[0]))
-                for(c = 0; c < cols; ++c)
-                    ctx.lineTo(chart.xOf(chart.distOf(c)), chart.yOf(s.ground[c]))
-                ctx.lineTo(width, chart.yOf(s.ground[cols - 1]))
-                ctx.lineTo(width, height)
-                ctx.closePath()
-                ctx.fill()
+                var s = chart.section
 
                 // the waypoints
                 ctx.strokeStyle = "rgba(255,255,255,0.25)"

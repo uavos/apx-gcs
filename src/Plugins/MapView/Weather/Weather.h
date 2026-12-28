@@ -61,6 +61,9 @@ class Weather : public Fact
     // precipitation around the route at the departure time (RainGrid::picture), with the
     // "error" of the request; empty when the layer is not shown
     Q_PROPERTY(QVariantMap rain READ rain NOTIFY rainChanged)
+    // The lowest terrain under the route [m MSL], NaN when not known. Told by the charts
+    // while they draw the terrain of the elevation map: they go down to it
+    Q_PROPERTY(double terrainMin READ terrainMin WRITE setTerrainMin NOTIFY terrainMinChanged)
     // the place of the route pointed on a chart, marked on the map; invalid is none
     Q_PROPERTY(QGeoCoordinate cursor READ cursor WRITE setCursor NOTIFY cursorChanged)
 
@@ -91,6 +94,8 @@ public:
     QVariantMap section() const { return _section; }
     QVariantMap rain() const { return _rainPicture; }
     QGeoCoordinate cursor() const { return _cursor; }
+    double terrainMin() const { return _terrainMin; }
+    void setTerrainMin(double v);
     void setCursor(const QGeoCoordinate &c);
 
 private:
@@ -109,6 +114,7 @@ private:
     QList<QPointer<Waypoint>> _wps; // the waypoints of the legs
     double _refHmsl{0}; // mission reference altitude (home), m MSL
     bool _refValid{false};
+    double _terrainMin{qQNaN()};
 
     QList<ForecastNode> _nodes;
     QList<QGeoCoordinate> _requested; // nodes of the request in progress
@@ -169,4 +175,5 @@ signals:
     void sectionChanged();
     void rainChanged();
     void cursorChanged();
+    void terrainMinChanged();
 };

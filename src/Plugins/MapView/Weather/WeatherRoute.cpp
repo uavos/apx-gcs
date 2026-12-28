@@ -33,7 +33,11 @@ static constexpr double section_height_m = 2500; // and at least this much above
 static constexpr double section_round_m = 500;
 
 // the air along the route by the altitudes, see RouteResult::section
-static QVariantMap routeSection(const QList<RoutePoint> &points, const QList<ForecastNode> &nodes, qint64 depart, double dist)
+static QVariantMap routeSection(const QList<RoutePoint> &points,
+                                const QList<ForecastNode> &nodes,
+                                qint64 depart,
+                                double dist,
+                                double floor)
 {
     QVariantMap m;
     if (points.size() < 2 || nodes.isEmpty() || !(dist > 0))
@@ -62,6 +66,10 @@ static QVariantMap routeSection(const QList<RoutePoint> &points, const QList<For
             groundMin = qMin(groundMin, s.elevation);
         altTop = qMax(altTop, rp.altMsl);
     }
+    // the terrain of the model is a height in every forecast place: a valley between
+    // them may lie lower, and is shown when its terrain is known
+    if (std::isfinite(floor))
+        groundMin = qMin(groundMin, floor);
     if (!std::isfinite(groundMin))
         groundMin = 0;
     const double altMin = std::floor(groundMin / 100) * 100;
@@ -73,8 +81,9 @@ static QVariantMap routeSection(const QList<RoutePoint> &points, const QList<For
         const auto rp = at.at(c);
         for (int r = 0; r < rows; ++r) {
             const double h = altMin + (altMax - altMin) * r / (rows - 1);
-            if (h < ground.at(c))
-                continue;
+            // Under the ground of the model too: that ground is a few heights in the whole
+            // route (one in every forecast place), the charts draw the ground they have over
+            // these values, see WeatherSection.qml
             const auto s = sampleNodes(nodes, rp->coordinate, h, depart + qint64(rp->eta));
             temp[r * cols + c] = s.t;
             cloud[r * cols + c] = s.cloud;
@@ -119,7 +128,8 @@ RouteResult computeRoute(const QList<RouteLeg> &legs,
                          const QList<ForecastNode> &nodes,
                          double ref,
                          qint64 depart,
-                         double ias)
+                         double ias,
+                         double floor)
 {
     QList<RoutePoint> out;
     Range wind, head, cross, temp, base, precip, precipProb, gusts, freezing, tas;
@@ -332,5 +342,5 @@ RouteResult computeRoute(const QList<RouteLeg> &legs,
         m["start"] = st;
     }
 
-    return {out, m, routeSection(out, nodes, depart, dist)};
+    return {out, m, routeSection(out, nodes, depart, dist, floor)};
 }

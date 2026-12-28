@@ -167,6 +167,8 @@ Rectangle {
             fs: panel.fs
             mode: panel.shown
             section: panel.weather.section
+            mission: panel.unit ? panel.unit.mission : null
+            weather: panel.weather
             planeLat: panel.planeLat
             planeLon: panel.planeLon
             planeAlt: panel.planeAlt

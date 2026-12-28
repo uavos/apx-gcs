@@ -46,7 +46,7 @@ struct RouteResult
     //   cols, rows      size of the grid
     //   distance        of the route, m: the columns are even from 0 to it
     //   altMin, altMax  m MSL: the rows are even from the lower to the upper
-    //   temp, cloud     [row * cols + col] deg C and cover %, NaN under the ground
+    //   temp, cloud     [row * cols + col] deg C and cover %, NaN when not known
     //   alt, ground, base, freezing   [col] m MSL: the planned altitude, the model terrain,
     //                   the base of the lowest cloud layer (NaN: none) and the 0 deg C level
     //   latitude, longitude   [col] place of the column on the map
@@ -59,8 +59,11 @@ struct RouteResult
 //   ref     altitude of the AGL waypoints reference (home), m MSL
 //   depart  start of the flight, epoch seconds
 //   ias     cruise indicated airspeed, m/s
+//   floor   the lowest terrain known under the route, m MSL: the charts go down to it;
+//           NaN when only the terrain of the forecast model is known
 RouteResult computeRoute(const QList<RouteLeg> &legs,
                          const QList<ForecastNode> &nodes,
                          double ref,
                          qint64 depart,
-                         double ias);
+                         double ias,
+                         double floor);

@@ -293,6 +293,17 @@ void Weather::bindUnit()
     scheduleRebuild();
 }
 
+void Weather::setTerrainMin(double v)
+{
+    if (!std::isfinite(v))
+        v = qQNaN();
+    if ((qIsNaN(v) && qIsNaN(_terrainMin)) || std::abs(v - _terrainMin) < 1)
+        return;
+    _terrainMin = v;
+    emit terrainMinChanged();
+    _computeTimer.start();
+}
+
 void Weather::scheduleRebuild()
 {
     if (!f_enabled->value().toBool())
@@ -613,7 +624,7 @@ void Weather::compute()
     if (!(ias > 0))
         ias = airspeed_default;
 
-    auto route = computeRoute(_legs, _nodes, ref, depart, ias);
+    auto route = computeRoute(_legs, _nodes, ref, depart, ias, _terrainMin);
     setSelected(-1);
     setCursor({});
     _points->reset(route.points);
