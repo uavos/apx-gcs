@@ -83,4 +83,7 @@ int find(const QList<TileMap> &maps, const QString &provider, const QString &typ
 // keys the maps ask, one for all the maps of a provider
 const QList<TileKey> &keys();
 
+// name of a provider or of a map type, made of any text: a-z, 0-9 and dashes
+QString name(const QString &text);
+
 } // namespace TileMaps

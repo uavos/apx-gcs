@@ -89,3 +89,14 @@ are not kept anywhere else. `Remove` in the entry of a file takes the map away, 
 
 Files of raster tiles are read (PNG, JPEG; WebP and AVIF where the system reads them);
 vector tiles are not drawn. Past the deepest zoom of a file the map shows it enlarged.
+
+`Add folder` picks a folder of PMTiles files and shows them all as one map, as if they were
+one file: the folder is listed in `Tiles provider` under its name, with the map type `map`.
+A tile is taken of the first file that has it, by the names of the files, so where files
+overlap the first by name is seen. The map is as deep as the deepest of the files; where only
+a file of less zoom covers a place, it is shown enlarged there.
+
+A file put to the folder later is added to the map, one taken from there is taken from the
+map, and a file written over is read again, all with no restart. The entry of the folder lists
+its files with what each one is, or why it is no map; `Remove` there takes the map away, the
+folder and its files stay.

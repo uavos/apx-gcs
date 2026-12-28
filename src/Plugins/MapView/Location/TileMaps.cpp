@@ -253,3 +253,15 @@ int TileMaps::find(const QList<TileMap> &maps, const QString &provider, const QS
     }
     return -1;
 }
+
+QString TileMaps::name(const QString &text)
+{
+    QString s = text.trimmed().toLower();
+    static const QRegularExpression other("[^a-z0-9]+");
+    s.replace(other, "-");
+    while (s.startsWith('-'))
+        s.remove(0, 1);
+    while (s.endsWith('-'))
+        s.chop(1);
+    return s;
+}
