@@ -38,6 +38,9 @@ if(ANDROID)
                    QT_ANDROID_APP_NAME "APX Ground Control"
                    QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
                    QT_ANDROID_VERSION_CODE "${android_version_code}"
+                   # the libraries are extracted to the native library folder as the
+                   # package is installed: the plugins are found there by file names
+                   QT_ANDROID_LEGACY_PACKAGING ON
                    # plugins keep their QML in own sources: scan them too, so that
                    # the QML modules they import get into the APK
                    QT_QML_ROOT_PATH "${CMAKE_SOURCE_DIR}/src"
