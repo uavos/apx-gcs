@@ -330,7 +330,10 @@ TilePtr Map3DTerrain::tile(const TileId &id, double priority)
         t->id = id;
     }
     t->used = m_frame;
-    if (!t->loading && (!t->ready || (t->blank && m_now > t->retry)))
+    // What was not given is asked again later. Not the heights alone while offline: they
+    // are not loaded then, and those kept on disk were given already
+    const bool retry = t->blank && m_now > t->retry && !(m_offline && t->picture);
+    if (!t->loading && (!t->ready || retry))
         m_wanted.append({priority, t});
     return t;
 }
@@ -558,6 +561,20 @@ void Map3DTerrain::advance(const TilePtr &tile)
 {
     if (!tile->loading || tile->building || !tile->imageDone || !tile->elevDone)
         return;
+    // Asked again, and given no more than there is: what is drawn stays, not built and
+    // not given to the renderer anew
+    if (tile->ready) {
+        const bool better = (!tile->picture && !tile->imageFailed) || (tile->flat && !tile->elevFailed);
+        if (!better) {
+            tile->loading = false;
+            --m_loading;
+            tile->retry = QDateTime::currentMSecsSinceEpoch() + RetryPause;
+            tile->image.clear();
+            tile->elev.reset();
+            updateLoading();
+            return;
+        }
+    }
     tile->building = true;
 
     const TileId id = tile->id;
@@ -579,6 +596,7 @@ void Map3DTerrain::advance(const TilePtr &tile)
             tile->serial = ++m_serial;
             tile->ready = true;
             tile->picture = !tile->imageFailed;
+            tile->flat = tile->elevFailed;
             tile->blank = tile->imageFailed || tile->elevFailed;
             tile->retry = tile->blank ? QDateTime::currentMSecsSinceEpoch() + RetryPause : 0;
             tile->image.clear();

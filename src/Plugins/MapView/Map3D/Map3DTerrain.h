@@ -53,6 +53,7 @@ struct TerrainTile
     float hmin{};
     float hmax{};
     bool picture{}; // drawn with a picture of the map, not as a grey ground
+    bool flat{};    // drawn without heights: they were not given
     bool blank{};   // a picture or the heights were not given: asked again later
     qint64 retry{}; // [ms] since epoch, not before
 
