@@ -81,6 +81,9 @@ Nodes::Nodes(Unit *unit)
     connect(this, &Fact::busyChanged, &_updateActions, &DelayedEvent::schedule);
     connect(this, &Nodes::upgradingChanged, &_updateActions, &DelayedEvent::schedule);
 
+    // keep the list ordered by node type: ident and conf arrive later
+    connect(this, &Nodes::nodeNotify, this, &Nodes::sortNodes);
+
     if (_protocol) {
         connect(_protocol, &PNodes::upgradingChanged, this, &Nodes::upgradingChanged);
         connect(_protocol, &PNodes::node_available, this, &Nodes::node_available);
@@ -115,7 +118,7 @@ void Nodes::node_available(PNode *node)
 
     // register new online node
     auto f = new NodeItem(this, this, node);
-    m_nodes.append(f);
+    registerNode(f);
 
     connect(f, &NodeItem::validChanged, this, &Nodes::updateValid);
     connect(f->tools->f_storage,
@@ -127,6 +130,28 @@ void Nodes::node_available(PNode *node)
     updateValid();
     updateActions();
     nodeNotify(f);
+}
+void Nodes::registerNode(NodeItem *node)
+{
+    m_nodes.append(node);
+
+    // type is known after ident, label after conf
+    connect(node, &Fact::titleChanged, this, &Nodes::sortNodes);
+    connect(node, &NodeItem::validChanged, this, &Nodes::sortNodes);
+    sortNodes();
+}
+void Nodes::sortNodes()
+{
+    auto list = m_nodes;
+    std::stable_sort(list.begin(), list.end(), [](NodeItem *a, NodeItem *b) {
+        return a->lessThan(b);
+    });
+    // items are only moved up, so tree views keep them expanded and selected
+    for (int i = 0; i < list.size(); ++i) {
+        auto node = list.at(i);
+        if (child(i) != node)
+            node->move(i);
+    }
 }
 void Nodes::node_response(PNode *node)
 {
@@ -349,7 +374,7 @@ void Nodes::fromJson(const QJsonValue &jsv)
             auto f = this->node(uid);
             if (!f) {
                 f = new NodeItem(this, this, nullptr);
-                m_nodes.append(f);
+                registerNode(f);
             }
             f->fromJson(node);
         }
