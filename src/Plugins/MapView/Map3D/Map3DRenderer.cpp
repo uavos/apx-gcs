@@ -370,7 +370,8 @@ void Map3DRenderer::render(QRhiCommandBuffer *cb)
         if (!t) {
             t = new Tile;
             m_tiles.insert(up.key, t);
-            t->vertices.reset(m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, up.vertices.size()));
+            // not immutable: a tile loaded anew is put into the same buffer
+            t->vertices.reset(m_rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::VertexBuffer, up.vertices.size()));
             t->vertices->create();
             t->ubuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, TerrainUbufSize));
             t->ubuf->create();
