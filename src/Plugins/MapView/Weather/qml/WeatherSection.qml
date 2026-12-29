@@ -67,8 +67,8 @@ Item {
                                          hoverCol < 0)
     // place of the route under the mouse, for a mark on the map
     readonly property bool pointing: hoverCol >= 0
-    readonly property real pointedLat: pointing ? section.latitude[hoverCol] : 0
-    readonly property real pointedLon: pointing ? section.longitude[hoverCol] : 0
+    readonly property real pointedLat: (pointing && has) ? section.latitude[hoverCol] : 0
+    readonly property real pointedLon: (pointing && has) ? section.longitude[hoverCol] : 0
 
     readonly property bool has: section.cols > 1 && section.rows > 1
     readonly property int cols: has ? section.cols : 0

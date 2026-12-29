@@ -126,6 +126,7 @@ private:
     QList<QGeoCoordinate> _requested; // nodes of the request in progress
     qint64 _forecastTimeMs{0};
     qint64 _retryMs{0};
+    bool _forecastStale{false}; // to be requested again (the hourly refresh)
 
     // precipitation around the route, loaded while its layer is shown
     QPointer<QNetworkReply> _rainReply;
@@ -133,6 +134,7 @@ private:
     RainGrid _rainRequested;
     qint64 _rainTimeMs{0};
     qint64 _rainRetryMs{0};
+    bool _rainStale{false};
     QString _rainError;
     QVariantMap _rainPicture;
     QVariantMap _section;
@@ -149,7 +151,7 @@ private:
     void scheduleRebuild();
     bool buildRoute();
     QList<QGeoCoordinate> forecastNodes() const;
-    bool nodesCover(const QList<QGeoCoordinate> &nodes) const;
+    bool nodesCover(const QList<QGeoCoordinate> &nodes, double limit) const;
     void requestForecast(const QList<QGeoCoordinate> &nodes);
     QNetworkReply *request(const QList<QGeoCoordinate> &places, const QStringList &variables);
     qint64 departEpoch() const;

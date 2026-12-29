@@ -33,10 +33,12 @@
 
 static constexpr double forecast_grid_m = 10000; // forecast points spacing along the route
 static constexpr int nodes_max = 40;             // locations per request
+static constexpr double forecast_far_m = 3 * forecast_grid_m; // a forecast place farther is not of the route
 static constexpr int rebuild_delay_ms = 500;
 static constexpr int compute_delay_ms = 100;
 static constexpr int forecast_period_ms = 60 * 60 * 1000;
 static constexpr int forecast_retry_ms = 60 * 1000;
+static constexpr int forecast_retry_slack_ms = 5000; // a timer may fire this much before its time
 static constexpr int forecast_days = 3;
 static constexpr int departure_max_h = 36;
 
@@ -441,8 +443,9 @@ QList<QGeoCoordinate> Weather::forecastNodes() const
     return nodes;
 }
 
-// the loaded forecast still covers the route: every node is close to a loaded one
-bool Weather::nodesCover(const QList<QGeoCoordinate> &nodes) const
+// the loaded forecast still covers the route: every node is close (within the limit) to a
+// loaded one
+bool Weather::nodesCover(const QList<QGeoCoordinate> &nodes, double limit) const
 {
     if (_nodes.isEmpty())
         return false;
@@ -450,7 +453,7 @@ bool Weather::nodesCover(const QList<QGeoCoordinate> &nodes) const
         double best = 1e12;
         for (const auto &f : _nodes)
             best = qMin(best, f.coordinate.distanceTo(n));
-        if (best > forecast_grid_m * 0.75)
+        if (best > limit)
             return false;
     }
     return true;
@@ -467,8 +470,8 @@ void Weather::rebuild()
     }
     auto nodes = forecastNodes();
     auto now = QDateTime::currentMSecsSinceEpoch();
-    bool expired = now - _forecastTimeMs > forecast_period_ms;
-    if (!_reply && (expired || !nodesCover(nodes)) && now >= _retryMs)
+    bool expired = _forecastStale || now - _forecastTimeMs > forecast_period_ms;
+    if (!_reply && (expired || !nodesCover(nodes, forecast_grid_m * 0.75)) && now >= _retryMs)
         requestForecast(nodes);
     updateRain();
     compute();
@@ -478,9 +481,10 @@ void Weather::refresh()
 {
     if (!f_enabled->value().toBool())
         return;
-    _forecastTimeMs = 0;
+    // the time of the loaded forecast is kept: it stays in use (and shown) if the request fails
+    _forecastStale = true;
     _retryMs = 0;
-    _rainTimeMs = 0;
+    _rainStale = true;
     _rainRetryMs = 0;
     rebuild();
 }
@@ -554,7 +558,7 @@ void Weather::updateRain()
     if (!routeArea(rain_keep, &w, &e, &s, &n))
         return;
     const auto now = QDateTime::currentMSecsSinceEpoch();
-    const bool expired = now - _rainTimeMs > forecast_period_ms;
+    const bool expired = _rainStale || now - _rainTimeMs > forecast_period_ms;
     if ((!expired && _rain.covers(w, e, s, n)) || now < _rainRetryMs)
         return;
     routeArea(1, &w, &e, &s, &n);
@@ -569,6 +573,9 @@ void Weather::onRainReply()
     if (!reply)
         return;
     reply->deleteLater();
+    // the reply lives until the event loop: the next request must not wait for that
+    if (reply == _rainReply)
+        _rainReply = nullptr;
     if (!_reply || _reply->isFinished())
         setProgress(-1);
 
@@ -584,6 +591,7 @@ void Weather::onRainReply()
         if (parseRain(reply->readAll(), &grid, &error)) {
             _rain = grid;
             _rainTimeMs = QDateTime::currentMSecsSinceEpoch();
+            _rainStale = false;
         } else {
             error = tr("Forecast: %1").arg(error);
         }
@@ -591,7 +599,11 @@ void Weather::onRainReply()
     _rainError = error;
     if (!error.isEmpty()) {
         _rainRetryMs = QDateTime::currentMSecsSinceEpoch() + forecast_retry_ms;
-        QTimer::singleShot(forecast_retry_ms, this, &Weather::updateRain);
+        QTimer::singleShot(forecast_retry_ms, this, [this]() {
+            if (QDateTime::currentMSecsSinceEpoch() >= _rainRetryMs - forecast_retry_slack_ms)
+                _rainRetryMs = 0;
+            updateRain();
+        });
     }
     updateRainPicture();
     // the route moved out of the area while the request was in progress
@@ -625,6 +637,8 @@ void Weather::onReply()
     if (!reply)
         return;
     reply->deleteLater();
+    if (reply == _reply)
+        _reply = nullptr;
     if (!_rainReply || _rainReply->isFinished())
         setProgress(-1);
 
@@ -632,7 +646,11 @@ void Weather::onReply()
         _error = error;
         _retryMs = QDateTime::currentMSecsSinceEpoch() + forecast_retry_ms;
         compute(); // the route without the forecast (or with the previous one)
-        QTimer::singleShot(forecast_retry_ms, this, &Weather::scheduleRebuild);
+        QTimer::singleShot(forecast_retry_ms, this, [this]() {
+            if (QDateTime::currentMSecsSinceEpoch() >= _retryMs - forecast_retry_slack_ms)
+                _retryMs = 0;
+            scheduleRebuild();
+        });
     };
 
     if (reply->error() != QNetworkReply::NoError) {
@@ -652,10 +670,11 @@ void Weather::onReply()
     }
     _nodes = nodes;
     _forecastTimeMs = QDateTime::currentMSecsSinceEpoch();
+    _forecastStale = false;
     _error.clear();
     compute();
     // the route moved while the request was in progress
-    if (!nodesCover(forecastNodes()))
+    if (!nodesCover(forecastNodes(), forecast_grid_m * 0.75))
         scheduleRebuild();
 }
 
@@ -668,13 +687,17 @@ void Weather::compute()
     }
     // altitude reference for AGL waypoints: the start height of the elevation map, home,
     // or the model terrain at the start
-    const double ref = _refValid ? _refHmsl : (_nodes.isEmpty() ? 0 : _nodes.first().elevation);
+    // A forecast loaded for another place (another unit or mission, while the request for
+    // this one is in progress or has failed) is not the weather of this route
+    static const QList<ForecastNode> none;
+    const auto &nodes = nodesCover(forecastNodes(), forecast_far_m) ? _nodes : none;
+    const double ref = _refValid ? _refHmsl : (nodes.isEmpty() ? 0 : nodes.first().elevation);
     const qint64 depart = departEpoch();
     double ias = f_airspeed->value().toDouble();
     if (!(ias > 0))
         ias = airspeed_default;
 
-    auto route = computeRoute(_legs, _nodes, ref, depart, ias, _terrainMin);
+    auto route = computeRoute(_legs, nodes, ref, depart, ias, _terrainMin);
     setSelected(-1);
     setCursor({});
     _points->reset(route.points);
@@ -685,7 +708,7 @@ void Weather::compute()
     QVariantMap m = route.summary;
     m["error"] = _error;
     m["forecastMs"] = _forecastTimeMs;
-    const bool forecast = !_nodes.isEmpty();
+    const bool forecast = !nodes.isEmpty();
     const double dist = m.value("distance").toDouble();
     const int unflyableLeg = m.value("unflyableLeg").toInt();
     const double iceDist = m.value("icingDist").toDouble();
