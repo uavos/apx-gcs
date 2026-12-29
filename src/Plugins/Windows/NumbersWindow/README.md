@@ -7,8 +7,8 @@ page: plugins
 The numbers of the ground station in a small window of their own, to keep in sight on
 another screen or next to another application.
 
-The plugin adds a button to the task bar; the button opens the window. A window left open is
-opened again with the ground station.
+The plugin adds an entry to the Windows menu of the task bar, next to the other windows; the
+entry opens the window. A window left open is opened again with the ground station.
 
 The numbers are the ones of the other panels: the same sets, the same editor (the note button
 of the window), the same warnings and alarms. The window has a set selected of its own,

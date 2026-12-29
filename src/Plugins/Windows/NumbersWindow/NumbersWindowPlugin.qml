@@ -33,7 +33,7 @@ import "qrc:/Apx/Controls/numbers"
 /*
     Numbers window: the numbers of the ground station in a small window of their own.
 
-    The plugin adds a button to the task bar; the button opens the window.
+    The plugin adds an entry to the Windows menu; the entry opens the window.
 
     The numbers are the ones of the other panels: the same sets, the same editor
     (the note button of the window), the same warnings and alarms. The window has a set
@@ -55,15 +55,23 @@ AppPlugin {
     descr: qsTr("Numbers in a separate window")
     icon: "counter"
 
-    // Task bar button: the task bar lists the children of apx.windows with showLauncher.
+    // Entry of the Windows menu, next to the other windows: a switch, on while the window is open.
     property Fact button: Fact {
-        property bool showLauncher: true
         name: "numberswindow"
+        flags: Fact.Bool
         title: plugin.title
         descr: plugin.descr
         icon: plugin.icon
         parentFact: apx.windows
         onTriggered: plugin.open()
+        onValueChanged: {
+            if (value) plugin.open()
+            else plugin.close()
+        }
+    }
+    Connections {
+        target: view
+        function onActiveChanged() { plugin.button.value = view.active }
     }
 
     function open()
@@ -74,6 +82,11 @@ AppPlugin {
         } else {
             view.active = true
         }
+    }
+    function close()
+    {
+        if (view.item)
+            view.item.window.close()
     }
 
     // kept between sessions
