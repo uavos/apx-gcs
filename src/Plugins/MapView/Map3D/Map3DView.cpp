@@ -950,10 +950,13 @@ void Map3DView::prepare()
     QVector3D eye = target + back * m_distance;
     // not under the ground
     float ge;
+    m_eyeLifted = false;
     if (m_terrain->height(m_tx + eye.x() / k, m_ty + eye.y() / k, &ge)) {
         const float low = ge * ex + qMax(2.0, m_distance * 0.02);
-        if (eye.z() < low)
+        if (eye.z() < low) {
             eye.setZ(low);
+            m_eyeLifted = true;
+        }
     }
     const double range = (eye - target).length();
     const double nearPlane = qBound(0.5, range * 0.02, 2000.0);
@@ -1146,12 +1149,21 @@ void Map3DView::settle()
     if (!m_targetValid || m_farPlane <= 0 || m_tx != m_frameTx || m_ty != m_frameTy
         || m_distance != m_frameDistance || m_targetH != m_frameTargetH)
         return;
+    // The camera was lifted off the ground: it is not where the distance and the tilt put
+    // it, and the point looked at taken from there would move the picture, again and again
+    if (m_eyeLifted)
+        return;
     double mx, my, h;
     if (!pick(QPointF(width() / 2, height() / 2), &mx, &my, &h))
         return;
     const QVector3D p((mx - m_frameTx) * m_scale, (my - m_frameTy) * m_scale, h);
     const double d = (p - m_eye).length();
     if (d < DistanceMin || d > DistanceMax)
+        return;
+    // there already: nothing is told, or the view would settle anew for ever
+    const double eps = qMax(0.01, d * 1e-3);
+    if (std::abs(mx - m_tx) * m_scale < eps && std::abs(my - m_ty) * m_scale < eps
+        && std::abs(h - m_targetH * m_frame.heightScale) < eps && std::abs(d - m_distance) < eps)
         return;
     m_tx = mx;
     m_ty = my;

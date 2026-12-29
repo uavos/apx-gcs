@@ -278,6 +278,7 @@ private:
     // along the line of sight to where that meets the ground. The picture stays as it is
     QTimer m_settleTimer;
     bool m_settle{};
+    bool m_eyeLifted{}; // the camera of the frame was kept above the ground
     void settle();
 
     // mission lines, from their own point of the plane
