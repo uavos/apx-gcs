@@ -166,7 +166,7 @@ Rectangle {
             height: Style.buttonSize*8
             fs: panel.fs
             mode: panel.shown
-            section: panel.weather.section
+            section: panel.weather.airSection
             mission: panel.unit ? panel.unit.mission : null
             weather: panel.weather
             planeLat: panel.planeLat

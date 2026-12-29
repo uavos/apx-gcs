@@ -56,8 +56,9 @@ class Weather : public Fact
     Q_PROPERTY(int departureMax READ departureMax CONSTANT)
     // the route as a whole: totals, extremes, the weather at the start and the warnings
     Q_PROPERTY(QVariantMap summary READ summary NOTIFY summaryChanged)
-    // the air along the route by the altitudes (RouteResult::section), for the charts
-    Q_PROPERTY(QVariantMap section READ section NOTIFY sectionChanged)
+    // The air along the route by the altitudes (RouteResult::section), for the charts.
+    // Not "section": that is the section of the fact in the menu it is listed in
+    Q_PROPERTY(QVariantMap airSection READ airSection NOTIFY airSectionChanged)
     // precipitation around the route at the departure time (RainGrid::picture), with the
     // "error" of the request; empty when the layer is not shown
     Q_PROPERTY(QVariantMap rain READ rain NOTIFY rainChanged)
@@ -91,7 +92,7 @@ public:
     void setDeparture(int v) { f_departure->setValue(v); }
     int departureMax() const;
     QVariantMap summary() const { return _summary; }
-    QVariantMap section() const { return _section; }
+    QVariantMap airSection() const { return _section; }
     QVariantMap rain() const { return _rainPicture; }
     QGeoCoordinate cursor() const { return _cursor; }
     double terrainMin() const { return _terrainMin; }
@@ -157,7 +158,7 @@ private:
     qint64 departEpoch() const;
     void compute();
     void clear();
-    void setSection(const QVariantMap &section);
+    void setAirSection(const QVariantMap &section);
 
     bool routeArea(double margin, double *west, double *east, double *south, double *north) const;
     void updateRain();
@@ -182,7 +183,7 @@ signals:
     void layerChanged();
     void departureChanged();
     void summaryChanged();
-    void sectionChanged();
+    void airSectionChanged();
     void rainChanged();
     void cursorChanged();
     void terrainMinChanged();

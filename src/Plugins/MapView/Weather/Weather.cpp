@@ -169,12 +169,12 @@ void Weather::setCursor(const QGeoCoordinate &c)
     _cursor = c;
     emit cursorChanged();
 }
-void Weather::setSection(const QVariantMap &section)
+void Weather::setAirSection(const QVariantMap &section)
 {
     if (_section.isEmpty() && section.isEmpty())
         return;
     _section = section;
-    emit sectionChanged();
+    emit airSectionChanged();
 }
 
 int Weather::stride() const
@@ -219,7 +219,7 @@ void Weather::clear()
     _points->reset({});
     setSelected(-1);
     setCursor({});
-    setSection({});
+    setAirSection({});
     updateRainPicture();
     if (!_summary.isEmpty()) {
         _summary.clear();
@@ -702,7 +702,7 @@ void Weather::compute()
     setCursor({});
     _points->reset(route.points);
     setNavTimes(route.points);
-    setSection(route.section);
+    setAirSection(route.section);
     updateRainPicture();
 
     QVariantMap m = route.summary;
