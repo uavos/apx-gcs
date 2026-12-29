@@ -123,7 +123,14 @@ QDir AppDirs::userPlugins()
 
 QDir AppDirs::githubPlugins()
 {
+#ifdef __ANDROID__
+    // a library is loaded from the internal folders of the application only: the user
+    // folder is in the shared storage, the system linker does not open libraries there
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                + "/Plugins/github");
+#else
     return QDir(userPlugins().absoluteFilePath("github"));
+#endif
 }
 
 QDir AppDirs::firmware()
