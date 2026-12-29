@@ -20,6 +20,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 #include "ServosForm.h"
+#include "FbusForm.h"
 #include <App/AppLog.h>
 #include <Fleet/Fleet.h>
 
@@ -30,6 +31,13 @@ ServosForm::ServosForm(QWidget *parent)
     , ui(new Ui::ServosForm)
 {
     ui->setupUi(this);
+
+    fbus = new FbusForm(this);
+    ui->tabWidget->addTab(fbus, tr("FrSky FBUS"));
+    fbus->setPort(ui->ePortID->value());
+    connect(ui->ePortID, &QSpinBox::valueChanged, fbus, &FbusForm::setPort);
+    connect(ui->tabWidget, &QTabWidget::currentChanged, this, &ServosForm::tabChanged);
+    tabChanged(ui->tabWidget->currentIndex());
 
     connect(ui->btnFind, SIGNAL(pressed()), this, SLOT(btnFind()));
     connect(ui->btnMove, SIGNAL(pressed()), this, SLOT(btnMove()));
@@ -44,6 +52,26 @@ void ServosForm::closeEvent(QCloseEvent *event)
     Q_UNUSED(event)
     disconnect(this);
     emit finished();
+}
+
+void ServosForm::tabChanged(int index)
+{
+    const bool is_fbus = ui->tabWidget->widget(index) == fbus;
+
+    // FBUS frames are sent while its page is used only
+    if (!is_fbus)
+        fbus->stop();
+
+    // servo address is a part of FBUS servo settings
+    ui->btnSetAdr->setVisible(!is_fbus);
+    ui->eAdr->setVisible(!is_fbus);
+
+    // the window height follows the selected page
+    for (int i = 0; i < ui->tabWidget->count(); i++) {
+        auto w = ui->tabWidget->widget(i);
+        w->setSizePolicy(QSizePolicy::Preferred,
+                         i == index ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+    }
 }
 
 void ServosForm::unitSelected(Unit *unit)
@@ -91,6 +119,8 @@ void ServosForm::serialData(quint16 portNo, QByteArray ba)
 {
     if ((int) portNo != ui->ePortID->value())
         return;
+    if (ui->tabWidget->currentWidget() == fbus)
+        return; // FBUS replies
     //qDebug("%u",ba.size());
     if (ba.size() != 6)
         return;

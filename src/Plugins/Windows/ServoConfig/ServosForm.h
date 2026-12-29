@@ -29,6 +29,7 @@ class ServosForm;
 }
 
 class Unit;
+class FbusForm;
 class ServosForm : public QWidget
 {
     Q_OBJECT
@@ -41,6 +42,7 @@ protected:
 
 private:
     Ui::ServosForm *ui;
+    FbusForm *fbus;
 
     QList<QMetaObject::Connection> clist;
 
@@ -50,6 +52,7 @@ private:
 
 private slots:
     void unitSelected(Unit *unit);
+    void tabChanged(int index);
 
     void btnFind();
     void btnMove();
