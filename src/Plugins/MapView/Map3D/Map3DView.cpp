@@ -865,6 +865,50 @@ QGeoCoordinate Map3DView::coordinateAtLevel(double x, double y, double hmsl)
     return QGeoCoordinate(mercLat(my), mercLon(mx));
 }
 
+QGeoRectangle Map3DView::visibleArea()
+{
+    if (m_farPlane <= 0 || width() < 2 || height() < 2)
+        return QGeoRectangle();
+    // The ground under a grid of points of the view. Toward the horizon it has no end:
+    // what is told is what is looked at, not farther from its middle than a few distances
+    // of the camera
+    const double reach = m_distance * 8 / m_scale;
+    const double half = WorldSize / 2;
+    double west = half, east = -half, south = half, north = -half;
+    constexpr int N = 4;
+    for (int j = 0; j <= N; ++j) {
+        for (int i = 0; i <= N; ++i) {
+            const QPointF pos(width() * i / N, height() * j / N);
+            double mx, my, h;
+            if (!pick(pos, &mx, &my, &h)) {
+                // the sky: the ground is that way, far
+                const QVector3D d = ray(pos);
+                const double len = std::hypot(d.x(), d.y());
+                if (len < 1e-6)
+                    continue;
+                mx = m_frameTx + d.x() / len * reach;
+                my = m_frameTy + d.y() / len * reach;
+            }
+            const double dx = mx - m_frameTx, dy = my - m_frameTy;
+            const double r = std::hypot(dx, dy);
+            if (r > reach) {
+                mx = m_frameTx + dx / r * reach;
+                my = m_frameTy + dy / r * reach;
+            }
+            west = qMin(west, mx);
+            east = qMax(east, mx);
+            south = qMin(south, my);
+            north = qMax(north, my);
+        }
+    }
+    if (west > east || south > north)
+        return QGeoRectangle();
+    west = qMax(west, -half);
+    east = qMin(east, half);
+    return QGeoRectangle(QGeoCoordinate(mercLat(north), mercLon(west)),
+                         QGeoCoordinate(mercLat(south), mercLon(east)));
+}
+
 double Map3DView::groundHeight(double lat, double lon)
 {
     float g;
@@ -1030,6 +1074,17 @@ void Map3DView::prepare()
         return (int) nodes.size() - 1;
     };
 
+    // Heights a tile may have, before its own are known. The heights of the tile it is
+    // a part of are not the bounds of them: a closer look has hills the coarser one has
+    // not. They are taken wider by what a slope may add between two samples of that tile,
+    // so a hill is not lost, and no wider, or every tile around would be taken as seen
+    constexpr float HeightMin = -500, HeightMax = 9000;
+    auto partHeights = [&](const Node &n, float *hmin, float *hmax) {
+        const float pad = n.size / 16; // [m] two cells of the grid of the tile
+        *hmin = qMax(HeightMin, n.tile->hmin - pad);
+        *hmax = qMin(HeightMax, n.tile->hmax + pad);
+    };
+
     QList<int> roots;
     {
         const int z0 = qBound(0,
@@ -1062,8 +1117,10 @@ void Map3DView::prepare()
         if (leaves + 3 > MaxLeaves)
             break;
         --leaves;
+        float hmin, hmax;
+        partHeights(nodes.at(i), &hmin, &hmax);
         for (int c = 0; c < 4; ++c) {
-            const int ci = add(tile->id.child(c), tile->hmin, tile->hmax, nodes.at(i).bare);
+            const int ci = add(tile->id.child(c), hmin, hmax, nodes.at(i).bare);
             nodes[i].child[c] = ci;
             if (ci >= 0)
                 ++leaves;
@@ -1074,17 +1131,6 @@ void Map3DView::prepare()
     m_frame.tiles.clear();
     std::function<void(int)> draw = [&](int i) {
         const Node &n = nodes.at(i);
-    // Heights a tile may have, before its own are known. The heights of the tile it is
-    // a part of are not the bounds of them: a closer look has hills the coarser one has
-    // not. They are taken wider by what a slope may add between two samples of that tile,
-    // so a hill is not lost, and no wider, or every tile around would be taken as seen
-    constexpr float HeightMin = -500, HeightMax = 9000;
-    auto partHeights = [&](const Node &n, float *hmin, float *hmax) {
-        const float pad = n.size / 16; // [m] two cells of the grid of the tile
-        *hmin = qMax(HeightMin, n.tile->hmin - pad);
-        *hmax = qMin(HeightMax, n.tile->hmax + pad);
-    };
-
         if (n.split) {
             // a picture is not given up for a closer look without one
             bool parts = true, pictures = true;
@@ -1117,8 +1163,6 @@ void Map3DView::prepare()
 
     auto place = [&](double mx, double my) {
         QMatrix4x4 m;
-        float hmin, hmax;
-        partHeights(nodes.at(i), &hmin, &hmax);
         m.translate((mx - m_tx) * k, (my - m_ty) * k, 0);
         m.scale(k, k, 1);
         return m;

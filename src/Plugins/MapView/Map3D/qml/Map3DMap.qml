@@ -87,6 +87,7 @@ Item {
             if(!control.host || !control.placed) return
             control.host.viewCenter = center
             control.host.viewZoom = zoomLevel
+            areaTimer.restart()
         }
 
         // A click on a mark chooses its item. A click on the ground is a click on the flat map
@@ -119,6 +120,22 @@ Item {
             target: null
             onScaleChanged: (delta) => { view.distance = view.distance / delta }
             onRotationChanged: (delta) => { view.bearing = view.bearing - delta }
+        }
+    }
+
+    // What is seen is told to the tiles loader, as the flat map tells it (MapControl.qml):
+    // the loader asks the credit of the data there and tells the plugins that load an area.
+    // The flat map is hidden meanwhile and tells nothing
+    Timer {
+        id: areaTimer
+        interval: 300
+        onTriggered: {
+            if(!control.tiles || !control.placed || !view.visible) return
+            var r = view.visibleArea()
+            if(!r.isValid) return
+            control.tiles.setVisibleArea(r.topLeft.latitude, r.topLeft.longitude,
+                                         r.bottomRight.latitude, r.bottomRight.longitude,
+                                         Math.max(0, Math.floor(view.zoomLevel)))
         }
     }
 

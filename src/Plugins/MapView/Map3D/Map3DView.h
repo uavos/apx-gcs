@@ -26,6 +26,7 @@
 
 #include <QColor>
 #include <QGeoCoordinate>
+#include <QGeoRectangle>
 #include <QMatrix4x4>
 #include <QQuickRhiItem>
 #include <QVector3D>
@@ -187,6 +188,9 @@ public:
     Q_INVOKABLE QGeoCoordinate coordinateAt(double x, double y);
     // the same of a level at a height above the sea: where a waypoint dragged at its altitude is
     Q_INVOKABLE QGeoCoordinate coordinateAtLevel(double x, double y, double hmsl);
+    // The ground that is seen, as the flat map tells what it shows. Not to the horizon:
+    // no farther from the point looked at than a few distances of the camera
+    Q_INVOKABLE QGeoRectangle visibleArea();
     // height of the ground above the sea [m], NaN when it is not known yet
     Q_INVOKABLE double groundHeight(double lat, double lon);
     // The aircraft on the item: x, y, z > 0 when it is in front of the camera, and w is how
