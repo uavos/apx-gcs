@@ -1040,7 +1040,7 @@ void Map3DView::prepare()
         const TileId b = TileId::at(z0, ex0 + farPlane / k, ey0 - farPlane / k);
         for (int y = a.y; y <= b.y; ++y) {
             for (int x = a.x; x <= b.x; ++x) {
-                const int i = add(TileId(z0, x, y), -500, 9000, 0);
+                const int i = add(TileId(z0, x, y), HeightMin, HeightMax, 0);
                 if (i >= 0)
                     roots.append(i);
             }
@@ -1074,6 +1074,17 @@ void Map3DView::prepare()
     m_frame.tiles.clear();
     std::function<void(int)> draw = [&](int i) {
         const Node &n = nodes.at(i);
+    // Heights a tile may have, before its own are known. The heights of the tile it is
+    // a part of are not the bounds of them: a closer look has hills the coarser one has
+    // not. They are taken wider by what a slope may add between two samples of that tile,
+    // so a hill is not lost, and no wider, or every tile around would be taken as seen
+    constexpr float HeightMin = -500, HeightMax = 9000;
+    auto partHeights = [&](const Node &n, float *hmin, float *hmax) {
+        const float pad = n.size / 16; // [m] two cells of the grid of the tile
+        *hmin = qMax(HeightMin, n.tile->hmin - pad);
+        *hmax = qMin(HeightMax, n.tile->hmax + pad);
+    };
+
         if (n.split) {
             // a picture is not given up for a closer look without one
             bool parts = true, pictures = true;
@@ -1106,6 +1117,8 @@ void Map3DView::prepare()
 
     auto place = [&](double mx, double my) {
         QMatrix4x4 m;
+        float hmin, hmax;
+        partHeights(nodes.at(i), &hmin, &hmax);
         m.translate((mx - m_tx) * k, (my - m_ty) * k, 0);
         m.scale(k, k, 1);
         return m;
