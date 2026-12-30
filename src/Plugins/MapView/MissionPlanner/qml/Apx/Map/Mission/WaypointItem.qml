@@ -78,9 +78,17 @@ MissionObject {
         //if(fact && path)pathVisibleOnMap=map.visibleRegion.boundingGeoRectangle().intersects(path.boundingGeoRectangle())
     }
 
+    // Time of flight to the waypoint and from the route start, s. A plugin may give its own
+    // through the options "navTime" and "navTotalTime" (the Weather plugin: the cruise
+    // airspeed with the forecast wind), otherwise the times of the mission planner
+    readonly property int navTime: (fact && fact.opts.navTime !== undefined) ? fact.opts.navTime : f_time
+    readonly property int navTotalTime: (fact && fact.opts.navTotalTime !== undefined) ? fact.opts.navTotalTime
+                                                                                       : f_totalTime
+
+    // distance and time of the leg / from the route start, kept while the waypoint is selected
     contentsTop: [
         Loader {
-            active: dragging||hover
+            active: dragging||hover||selected
             // asynchronous: true
             sourceComponent: Component {
                 MapText {
@@ -91,13 +99,14 @@ MissionObject {
             }
         },
         Loader {
-            active: dragging||hover
+            active: dragging||hover||selected
             // asynchronous: true
             sourceComponent: Component {
                 MapText {
                     textColor: "white"
                     color: Style.cNormal
-                    text: (f_time>=120?apx.timeToString(f_time)+"/":"")+apx.timeToString(f_totalTime)
+                    // hh:mm:ss
+                    text: apx.timeToString(navTime, true)+"/"+apx.timeToString(navTotalTime, true)
                 }
             }
         }
