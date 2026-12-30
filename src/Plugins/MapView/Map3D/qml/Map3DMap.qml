@@ -274,6 +274,7 @@ Item {
                 textColor: label.alarmed ? "#ff0000" : label.handle || label.kind === "wp" ? "black" : "white"
             }
             MouseArea {
+                id: markArea
                 anchors.fill: parent
                 enabled: !control.adding
                 hoverEnabled: enabled
@@ -282,6 +283,23 @@ Item {
 
                 property point pressPoint
                 property bool moved: false
+
+                // The mission is told where its item is dragged to some thirty times in
+                // a second, not with every move of the mouse: each time it finds its paths
+                // and checks them anew. The mark itself keeps under the cursor
+                property var pending: null
+                function commit()
+                {
+                    if(!pending || !control.map3d) return
+                    var c = pending
+                    pending = null
+                    control.map3d.itemMoved(label.kind, label.info.index, c)
+                }
+                Timer {
+                    id: moveTimer
+                    interval: 33
+                    onTriggered: markArea.commit()
+                }
 
                 // An item not chosen is not held by its mark: the view under it is dragged
                 // and tells the click, see markAt()
@@ -302,17 +320,95 @@ Item {
                     label.dragging = true
                     var c = label.kind === "wp" ? view.coordinateAtLevel(p.x, p.y, label.info.hmsl)
                                                 : view.coordinateAt(p.x, p.y)
-                    if(c.isValid && control.map3d)
-                        control.map3d.itemMoved(label.kind, label.info.index, c)
+                    if(!c.isValid) return
+                    pending = c
+                    if(!moveTimer.running) moveTimer.start()
                 }
-                onReleased: label.dragging = false
-                onCanceled: label.dragging = false
+                onReleased: {
+                    moveTimer.stop()
+                    commit()
+                    label.dragging = false
+                }
+                onCanceled: {
+                    moveTimer.stop()
+                    pending = null
+                    label.dragging = false
+                }
                 onClicked: {
                     if(!moved && control.map3d)
                         control.map3d.itemClicked(label.kind, label.info.index)
                 }
             }
         }
+    }
+
+    // Where the north is. A click turns the view to it, one more looks straight down
+    Item {
+        id: compass
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.topMargin: Style.buttonSize * 1.5
+        anchors.rightMargin: Style.spacing * 2
+        width: Math.round(Style.buttonSize * 1.3)
+        height: width
+        opacity: compassArea.containsMouse ? 1 : 0.85
+
+        Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            antialiasing: true
+            color: "#a0101418"
+            border.width: 1
+            border.color: "#60ffffff"
+        }
+        Item {
+            anchors.fill: parent
+            rotation: -view.bearing
+            // the needle: red to the north
+            Canvas {
+                id: needle
+                anchors.centerIn: parent
+                width: Math.round(parent.width * 0.26)
+                height: Math.round(parent.height * 0.62)
+                onPaint: {
+                    var c = getContext("2d")
+                    c.reset()
+                    c.fillStyle = "#e53935"
+                    c.beginPath(); c.moveTo(width / 2, 0); c.lineTo(width, height / 2); c.lineTo(0, height / 2); c.closePath(); c.fill()
+                    c.fillStyle = "#eceff1"
+                    c.beginPath(); c.moveTo(width / 2, height); c.lineTo(width, height / 2); c.lineTo(0, height / 2); c.closePath(); c.fill()
+                }
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top
+                anchors.topMargin: 1
+                font: apx.font_narrow(compass.height * 0.2)
+                color: "#fff"
+                text: "N"
+            }
+        }
+        MouseArea {
+            id: compassArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                if(Math.abs(view.bearing) > 0.5 && Math.abs(view.bearing - 360) > 0.5) view.bearing = 0
+                else view.tilt = view.tilt > 1 ? 0 : 60
+            }
+        }
+    }
+    // the course looked along and the tilt of the view, under the compass
+    Text {
+        anchors.top: compass.bottom
+        anchors.horizontalCenter: compass.horizontalCenter
+        anchors.topMargin: 2
+        font: apx.font_narrow(Style.buttonSize * 0.36)
+        color: "#fff"
+        style: Text.Outline
+        styleColor: "#80000000"
+        text: ("00" + Math.round(view.bearing) % 360).slice(-3) + "\u00B0  " + Math.round(view.tilt) + "\u00B0"
     }
 
     BusyIndicator {

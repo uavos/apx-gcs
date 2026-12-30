@@ -51,8 +51,10 @@ Map3D::Map3D(Fact *parent)
     // nothing to set: not listed with the tools
     setVisible(false);
 
+    // Read a moment after it changes, and not later: a timer started is not started anew,
+    // so an item that is dragged is drawn as it goes, not when it is let go
     m_rebuildTimer.setSingleShot(true);
-    m_rebuildTimer.setInterval(50);
+    m_rebuildTimer.setInterval(16);
     connect(&m_rebuildTimer, &QTimer::timeout, this, &Map3D::rebuild);
     m_zonesTimer.setSingleShot(true);
     m_zonesTimer.setInterval(30);
@@ -122,7 +124,10 @@ void Map3D::bindUnit()
         return;
 
     m_watcher = new QObject(this);
-    auto later = [this]() { m_rebuildTimer.start(); };
+    auto later = [this]() {
+        if (!m_rebuildTimer.isActive())
+            m_rebuildTimer.start();
+    };
     auto zonesLater = [this]() {
         if (!m_zonesTimer.isActive())
             m_zonesTimer.start();
