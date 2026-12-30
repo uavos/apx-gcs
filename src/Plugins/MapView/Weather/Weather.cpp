@@ -290,6 +290,8 @@ void Weather::bindUnit()
             continue;
         for (auto f : {wp->f_altitude, wp->f_amsl})
             connect(f, &Fact::valueChanged, _watcher, [this]() { scheduleRebuild(); });
+        // moved: the length of the route may stay the same (a single waypoint has none)
+        connect(wp, &MissionItem::geoPathChanged, _watcher, [this]() { scheduleRebuild(); });
     }
     if (auto ref = refFact())
         connect(ref, &Fact::valueChanged, _watcher, [this]() { scheduleRebuild(); });
