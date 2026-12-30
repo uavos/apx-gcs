@@ -578,10 +578,13 @@ void Map3DTerrain::advance(const TilePtr &tile)
     if (!tile->loading || tile->building || !tile->imageDone || !tile->elevDone)
         return;
     // Asked again, and given no more than there is: what is drawn stays, not built and
-    // not given to the renderer anew. Asked once more later, after a longer pause
+    // not given to the renderer anew. So it does when one part came and the other, that
+    // was there, did not this time: a picture is not given up for the heights, nor the
+    // heights for a picture. Asked once more later, after a longer pause
     if (tile->ready) {
         const bool better = (!tile->picture && !tile->imageFailed) || (tile->flat && !tile->elevFailed);
-        if (!better) {
+        const bool worse = (tile->picture && tile->imageFailed) || (!tile->flat && tile->elevFailed);
+        if (!better || worse) {
             tile->loading = false;
             --m_loading;
             tile->pause = qBound(RetryPause, tile->pause * 2, RetryPauseMax);
