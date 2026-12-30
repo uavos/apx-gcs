@@ -628,7 +628,12 @@ void Weather::updateRainPicture()
 {
     QVariantMap m;
     if (f_enabled->value().toBool() && layer() == Precipitation && !_legs.isEmpty()) {
-        m = _rain.picture(departEpoch(), rain_picture);
+        // The picture loaded is of its area. For a route out of it (another unit or
+        // mission, while the request for this one is in progress or has failed) it is
+        // not the weather around: nothing is shown but the request, see WeatherPanel.qml
+        double w, e, s, n;
+        if (routeArea(0, &w, &e, &s, &n) && _rain.covers(w, e, s, n))
+            m = _rain.picture(departEpoch(), rain_picture);
         if (!_rainError.isEmpty())
             m["error"] = _rainError;
         m["loading"] = !_rainReply.isNull() && !_rainReply->isFinished();
