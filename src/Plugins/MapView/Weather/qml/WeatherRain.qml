@@ -102,7 +102,7 @@ MapQuickItem {
         }
         // the part of the picture on the screen
         var x0 = 0, x1 = box.width, y0 = 0, y1 = box.height
-        var left = worldX(picture.longitude) - picture.width/2
+        var middle = worldX(picture.longitude)
         var top = worldY(picture.latitude) - picture.height/2
         var corners = [Qt.point(0, 0), Qt.point(map.width, 0), Qt.point(0, map.height), Qt.point(map.width, map.height)]
         var sx0 = 1e18, sx1 = -1e18, sy0 = 1e18, sy1 = -1e18, seen = true
@@ -112,7 +112,11 @@ MapQuickItem {
                 seen = false
                 break
             }
-            var x = (worldX(c.longitude) - left) * world, y = (worldY(c.latitude) - top) * world
+            // from the middle of the picture the short way round: it may lie across
+            // the antimeridian, where the longitudes of the map start anew
+            var dx = worldX(c.longitude) - middle
+            dx -= Math.round(dx)
+            var x = (dx + picture.width/2) * world, y = (worldY(c.latitude) - top) * world
             sx0 = Math.min(sx0, x); sx1 = Math.max(sx1, x)
             sy0 = Math.min(sy0, y); sy1 = Math.max(sy1, y)
         }

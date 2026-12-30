@@ -366,6 +366,18 @@ RainGrid RainGrid::area(double west, double east, double south, double north, in
     return g;
 }
 
+double RainGrid::wrap(double lon)
+{
+    lon = std::fmod(lon + 180.0, 360.0);
+    return (lon < 0 ? lon + 360.0 : lon) - 180.0;
+}
+
+double RainGrid::near(double lon) const
+{
+    const double mid = (west + east) / 2;
+    return mid + wrap(lon - mid);
+}
+
 QList<QGeoCoordinate> RainGrid::places() const
 {
     QList<QGeoCoordinate> list;
@@ -373,19 +385,25 @@ QList<QGeoCoordinate> RainGrid::places() const
         return list;
     for (int r = 0; r < rows; ++r) {
         for (int c = 0; c < cols; ++c)
-            list.append(QGeoCoordinate(south + (north - south) * r / (rows - 1), west + (east - west) * c / (cols - 1)));
+            list.append(QGeoCoordinate(south + (north - south) * r / (rows - 1),
+                                       wrap(west + (east - west) * c / (cols - 1))));
     }
     return list;
 }
 
 bool RainGrid::covers(double w, double e, double s, double n) const
 {
-    return valid() && w >= west && e <= east && s >= south && n <= north;
+    // the same area may be told a turn of the world away
+    const double turn = near((w + e) / 2) - (w + e) / 2;
+    return valid() && w + turn >= west && e + turn <= east && s >= south && n <= north;
 }
 
 double RainGrid::at(double lat, double lon, qint64 epoch) const
 {
-    if (!valid() || lat < south || lat > north || lon < west || lon > east)
+    if (!valid())
+        return qQNaN();
+    lon = near(lon);
+    if (lat < south || lat > north || lon < west || lon > east)
         return qQNaN();
     const double fc = (lon - west) / (east - west) * (cols - 1);
     const double fr = (lat - south) / (north - south) * (rows - 1);
@@ -423,6 +441,7 @@ int RainGrid::kindAt(double lat, double lon, qint64 epoch) const
 {
     if (!valid() || codes.size() != values.size())
         return PrecipRain;
+    lon = near(lon);
     const int c0 = qBound(0, int((lon - west) / (east - west) * (cols - 1)), cols - 2);
     const int r0 = qBound(0, int((lat - south) / (north - south) * (rows - 1)), rows - 2);
     const int h = qBound(0, qRound(double(epoch - hours.first()) / 3600.0), int(hours.size()) - 1);
@@ -473,7 +492,7 @@ QVariantMap RainGrid::picture(qint64 epoch, int size) const
     m["kinds"] = QVariant::fromValue(kinds);
     m["maxKind"] = maxKind;
     m["latitude"] = mercatorLat((yn + ys) / 2);
-    m["longitude"] = (west + east) / 2;
+    m["longitude"] = wrap((west + east) / 2);
     m["width"] = (east - west) / 360.0;
     m["height"] = ys - yn;
     m["max"] = max;

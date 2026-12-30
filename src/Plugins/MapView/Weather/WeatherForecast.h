@@ -109,6 +109,8 @@ int precipKind(int code);
 struct RainGrid
 {
     int cols{0}, rows{0}; // places, the rows go from the south
+    // The area. Across the antimeridian the longitudes go on over 180 (170...190), so the
+    // east is always more than the west. A longitude asked about is taken into this range
     double west{0}, east{0}, south{0}, north{0};
     QList<qint64> hours;         // epoch seconds (UTC) of the hourly values
     QList<QList<double>> values; // [place][hour], mm/h; place = row * cols + col
@@ -120,6 +122,10 @@ struct RainGrid
     bool valid() const { return cols > 1 && rows > 1 && !hours.isEmpty() && values.size() == cols * rows; }
     QList<QGeoCoordinate> places() const;
     bool covers(double w, double e, double s, double n) const;
+    // the longitude into -180...180
+    static double wrap(double lon);
+    // the longitude as the area has it: the one of the same place the closest to its middle
+    double near(double lon) const;
     // between the places and the hours, NaN out of the area
     double at(double lat, double lon, qint64 epoch) const;
     // PrecipKind of the wettest of the places around

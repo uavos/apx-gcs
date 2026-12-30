@@ -528,11 +528,16 @@ void Weather::requestForecast(const QList<QGeoCoordinate> &nodes)
 // the area of the route with the margins around it (1 is the whole margin)
 bool Weather::routeArea(double margin, double *west, double *east, double *south, double *north) const
 {
+    // The longitudes go on over 180 as the route does: a route across the antimeridian is
+    // an area around it (170...190), not the world between -180 and 180. The grid of the
+    // precipitation knows such longitudes, see RainGrid
     double w = 1e9, e = -1e9, s = 1e9, n = -1e9;
+    double lon = qQNaN();
     for (const auto &leg : _legs) {
         for (const auto &c : leg.path.path()) {
-            w = qMin(w, c.longitude());
-            e = qMax(e, c.longitude());
+            lon = qIsNaN(lon) ? c.longitude() : lon + RainGrid::wrap(c.longitude() - lon);
+            w = qMin(w, lon);
+            e = qMax(e, lon);
             s = qMin(s, c.latitude());
             n = qMax(n, c.latitude());
         }
@@ -546,6 +551,12 @@ bool Weather::routeArea(double margin, double *west, double *east, double *south
                         * margin;
     *west = w - mlon;
     *east = e + mlon;
+    // not more than once around the world
+    if (*east - *west > 360) {
+        const double mid = (w + e) / 2;
+        *west = mid - 180;
+        *east = mid + 180;
+    }
     *south = qMax(-85.0, s - mlat);
     *north = qMin(85.0, n + mlat);
     return true;
