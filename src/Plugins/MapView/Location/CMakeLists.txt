@@ -10,3 +10,11 @@ endif()
 # PMTiles directories are compressed with gzip
 find_package(ZLIB REQUIRED)
 target_link_libraries(${MODULE} PRIVATE ZLIB::ZLIB)
+
+# macOS: requests over https are made by the system, see NativeNetwork.h.
+# Objective-C++, compiled by the C++ compiler as its name tells it
+if(APPLE)
+    target_sources(${MODULE} PRIVATE NativeNetwork.mm)
+    set_source_files_properties(NativeNetwork.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc" SKIP_AUTOMOC ON)
+    target_link_libraries(${MODULE} PRIVATE "-framework Foundation")
+endif()

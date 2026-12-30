@@ -20,6 +20,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 #include "TileLoader.h"
+#include "NativeNetwork.h"
 #include <App/AppLog.h>
 #include <App/AppSecrets.h>
 #include <Fact/Fact.h>
@@ -185,7 +186,7 @@ TileLoader::TileLoader(Fact *parent)
         _viewportTimer.start(); // and the copyright of the view
     });
 
-    net = new QNetworkAccessManager(this);
+    net = createNativeNetwork(this);
 
     // providers ask an application to say who it is
     userAgent = QString("APX-GCS/%1").arg(QCoreApplication::applicationVersion()).toUtf8();
