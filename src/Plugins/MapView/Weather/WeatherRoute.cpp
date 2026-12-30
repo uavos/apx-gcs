@@ -149,6 +149,11 @@ RouteResult computeRoute(const QList<RouteLeg> &legs,
         rp.leg = leg;
         rp.waypoint = waypoint;
         rp.dist = dist;
+        // no course: a waypoint nothing leads to and nothing goes from. The wind there is
+        // told, but not against a course made up: no head and cross wind, no wind triangle
+        const bool course = !qIsNaN(track);
+        if (!course)
+            track = 0;
         rp.track = track;
         rp.altMsl = altMsl;
         rp.altAgl = altMsl - ref;
@@ -160,6 +165,8 @@ RouteResult computeRoute(const QList<RouteLeg> &legs,
             if (!qIsNaN(s.u) && !qIsNaN(s.v)) {
                 rp.windSpeed = std::hypot(s.u, s.v);
                 rp.windDir = std::fmod(qRadiansToDegrees(std::atan2(-s.u, -s.v)) + 360.0, 360.0);
+            }
+            if (course && !qIsNaN(s.u) && !qIsNaN(s.v)) {
                 const double az = qDegreesToRadians(track);
                 along = s.u * std::sin(az) + s.v * std::cos(az);
                 across = s.u * std::cos(az) - s.v * std::sin(az);
@@ -256,9 +263,16 @@ RouteResult computeRoute(const QList<RouteLeg> &legs,
         const auto &p = leg.path.path();
         const double alt = leg.amsl ? leg.alt : ref + leg.alt;
         if (p.size() < 2) {
-            // no path to the waypoint: the route starts here
-            if (!p.isEmpty())
-                addPoint(p.last(), li, true, dist, 0, alt);
+            // no path to the waypoint: the route starts here, on the course it leaves with
+            if (!p.isEmpty()) {
+                double course = qQNaN();
+                if (li + 1 < legs.size()) {
+                    const auto &q = legs.at(li + 1).path.path();
+                    if (q.size() > 1)
+                        course = q.at(0).azimuthTo(q.at(1));
+                }
+                addPoint(p.last(), li, true, dist, course, alt);
+            }
             altPrev = alt;
             continue;
         }
