@@ -163,6 +163,11 @@ void Map3D::watchUnit(Unit *unit)
     // queued: the latitude, the longitude and the height come one after another
     connect(
         unit, &Unit::coordinateChanged, this, [this, unit]() { trackUnit(unit); }, Qt::QueuedConnection);
+    // straight up or down the place stays the same, and the unit tells nothing of it
+    if (auto hmsl = unit->f_mandala ? unit->f_mandala->fact(mandala::est::nav::pos::hmsl::uid) : nullptr) {
+        connect(
+            hmsl, &Fact::valueChanged, this, [this, unit]() { trackUnit(unit); }, Qt::QueuedConnection);
+    }
     connect(unit, &Unit::geoPathChanged, this, [this, unit]() { trackPath(unit); });
     trackPath(unit);
 }
