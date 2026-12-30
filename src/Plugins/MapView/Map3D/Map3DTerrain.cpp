@@ -42,6 +42,7 @@ constexpr int MaxTiles = 700;      // kept
 constexpr int MaxLoading = 16;     // loaded at once
 constexpr int MaxElevTiles = 160;  // heights kept, 256 kB each
 constexpr qint64 RetryPause = 30000;   // [ms] before what failed is asked again
+constexpr qint64 RetryPauseMax = 480000; // [ms] at most, when it is given again and again
 constexpr qint64 WaitTimeout = 30000;  // [ms] the loader is waited for a picture
 
 ElevPtr decodeElev(const QByteArray &data, const TileId &id)
@@ -236,6 +237,18 @@ Map3DTerrain::Map3DTerrain(QObject *parent)
 
     m_waitTimer.setInterval(5000);
     connect(&m_waitTimer, &QTimer::timeout, this, &Map3DTerrain::checkWaiting);
+
+    m_retryTimer.setSingleShot(true);
+    connect(&m_retryTimer, &QTimer::timeout, this, &Map3DTerrain::tileReady);
+}
+
+void Map3DTerrain::retryAt(qint64 time)
+{
+    // the soonest of those told. The frame it brings tells of the others, see tile()
+    if (m_retryTimer.isActive() && m_retryAt <= time)
+        return;
+    m_retryAt = time;
+    m_retryTimer.start(qMax<qint64>(0, time - QDateTime::currentMSecsSinceEpoch()) + 100);
 }
 
 Map3DTerrain::~Map3DTerrain()
@@ -332,9 +345,12 @@ TilePtr Map3DTerrain::tile(const TileId &id, double priority)
     t->used = m_frame;
     // What was not given is asked again later. Not the heights alone while offline: they
     // are not loaded then, and those kept on disk were given already
-    const bool retry = t->blank && m_now > t->retry && !(m_offline && t->picture);
+    const bool again = t->blank && !(m_offline && t->picture);
+    const bool retry = again && m_now > t->retry;
     if (!t->loading && (!t->ready || retry))
         m_wanted.append({priority, t});
+    else if (again && !t->loading)
+        retryAt(t->retry); // looked at, and not yet to be asked: a frame is drawn when it is
     return t;
 }
 
@@ -562,15 +578,18 @@ void Map3DTerrain::advance(const TilePtr &tile)
     if (!tile->loading || tile->building || !tile->imageDone || !tile->elevDone)
         return;
     // Asked again, and given no more than there is: what is drawn stays, not built and
-    // not given to the renderer anew
+    // not given to the renderer anew. Asked once more later, after a longer pause
     if (tile->ready) {
         const bool better = (!tile->picture && !tile->imageFailed) || (tile->flat && !tile->elevFailed);
         if (!better) {
             tile->loading = false;
             --m_loading;
-            tile->retry = QDateTime::currentMSecsSinceEpoch() + RetryPause;
+            tile->pause = qBound(RetryPause, tile->pause * 2, RetryPauseMax);
+            tile->retry = QDateTime::currentMSecsSinceEpoch() + tile->pause;
             tile->image.clear();
             tile->elev.reset();
+            // no frame follows: nothing was changed
+            retryAt(tile->retry);
             updateLoading();
             return;
         }
@@ -598,6 +617,7 @@ void Map3DTerrain::advance(const TilePtr &tile)
             tile->picture = !tile->imageFailed;
             tile->flat = tile->elevFailed;
             tile->blank = tile->imageFailed || tile->elevFailed;
+            tile->pause = RetryPause;
             tile->retry = tile->blank ? QDateTime::currentMSecsSinceEpoch() + RetryPause : 0;
             tile->image.clear();
             tile->elev.reset();

@@ -56,6 +56,7 @@ struct TerrainTile
     bool flat{};    // drawn without heights: they were not given
     bool blank{};   // a picture or the heights were not given: asked again later
     qint64 retry{}; // [ms] since epoch, not before
+    qint64 pause{}; // [ms] waited before that, longer every time nothing more is given
 
     // loading
     bool loading{};
@@ -131,6 +132,11 @@ private slots:
     void checkWaiting();
 
 private:
+    // a frame is asked for when what failed may be asked again: nothing else draws a view
+    // that stands still
+    QTimer m_retryTimer;
+    qint64 m_retryAt{};
+    void retryAt(qint64 time);
     QPointer<QObject> m_loader;
     QString m_cachePath;
     bool m_offline{};
