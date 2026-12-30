@@ -45,6 +45,8 @@ class TileLoader : public Fact
     Q_PROPERTY(QString mapId READ mapId NOTIFY mapChanged)
     // index of the map drawn in maps(): the map of a tile's uid, for those that ask tiles themselves
     Q_PROPERTY(int mapIndex READ mapIndex NOTIFY mapChanged)
+    // the least zoom the map drawn has tiles of: none are given of the zooms below
+    Q_PROPERTY(int mapMinZoom READ mapMinZoom NOTIFY mapChanged)
     Q_PROPERTY(QString mapAttribution READ mapAttribution NOTIFY mapChanged)
     // why the map draws no tiles: a key not set, a server that refused
     Q_PROPERTY(QString mapNotice READ mapNotice NOTIFY mapChanged)
@@ -89,6 +91,7 @@ public:
     QString mapType() const { return map().type; }
     QString mapId() const { return map().id(); }
     int mapIndex() const { return _map; }
+    int mapMinZoom() const { return map().minZoom; }
     QString mapAttribution() const;
     QString mapNotice() const;
 

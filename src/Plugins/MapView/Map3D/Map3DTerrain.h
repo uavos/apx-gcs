@@ -63,6 +63,7 @@ struct TerrainTile
     bool building{};
     bool imageDone{};
     bool imageFailed{};
+    bool imageNone{}; // not asked: the map has no pictures of this zoom
     bool elevDone{};
     bool elevFailed{};
     QByteArray image;
@@ -103,6 +104,8 @@ public:
     void setOffline(bool v) { m_offline = v; }
     void setRelief(bool v);
     bool relief() const { return m_relief; }
+    // the least zoom the map has pictures of
+    int minZoom() const { return m_minZoom; }
 
     // A frame asks for the tiles it draws, the most wanted with the least priority value.
     // Those not there yet are loaded in that order, a few at a time
@@ -132,11 +135,13 @@ private slots:
     void checkWaiting();
 
 private:
+    int m_minZoom{};
     // a frame is asked for when what failed may be asked again: nothing else draws a view
     // that stands still
     QTimer m_retryTimer;
     qint64 m_retryAt{};
     void retryAt(qint64 time);
+
     QPointer<QObject> m_loader;
     QString m_cachePath;
     bool m_offline{};

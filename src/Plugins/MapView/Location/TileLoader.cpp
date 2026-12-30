@@ -523,6 +523,7 @@ bool TileLoader::addFile(const QString &path)
     tmap.source = path;
     tmap.attribution = archive->attribution();
     tmap.maxZoom = archive->maxZoom();
+    tmap.minZoom = archive->minZoom();
     tmap.keep = TileKeep::None; // the file is the tiles kept
     tmap.night = false;
 

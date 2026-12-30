@@ -1020,7 +1020,8 @@ void Map3DView::prepare()
         n.y = y1;
         n.size = s;
         n.split = false;
-        n.bare = n.tile->ready && n.tile->picture ? 0 : bare + 1;
+        // zooms the map does not start at yet are not counted: its pictures are closer
+        n.bare = (n.tile->ready && n.tile->picture) || id.z < m_terrain->minZoom() ? 0 : bare + 1;
         std::fill(std::begin(n.child), std::end(n.child), -1);
         const double dist = qMax(boxDistance(eye, lo, hi), nearPlane);
         const double texel = (s / 256) / (dist * pxAngle);

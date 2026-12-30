@@ -52,6 +52,7 @@ struct TileMap
     bool night;
     QPointer<QObject> owner{}; // External: the object of the plugin that gives the tiles
     bool hidden{};             // taken away: its index stays, it is listed and drawn no more
+    int minZoom{};             // File: there are no tiles of the zooms below
 
     QString id() const { return provider + '-' + type; }
     int layers() const { return kind == Address || kind == Esri ? 1 + over.size() : 1; }

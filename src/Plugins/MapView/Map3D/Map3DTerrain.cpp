@@ -293,6 +293,7 @@ void Map3DTerrain::setRelief(bool v)
 void Map3DTerrain::mapChanged()
 {
     // other pictures: everything is loaded anew, the heights stay
+    m_minZoom = m_loader ? m_loader->property("mapMinZoom").toInt() : 0;
     clear();
     emit tileReady();
 }
@@ -420,7 +421,7 @@ void Map3DTerrain::startLoad(const TilePtr &tile)
     const quint64 key = tile->id.key();
     tile->loading = true;
     tile->building = false;
-    tile->imageDone = tile->imageFailed = false;
+    tile->imageDone = tile->imageFailed = tile->imageNone = false;
     tile->elevDone = tile->elevFailed = false;
     tile->image.clear();
     tile->elev.reset();
@@ -447,7 +448,9 @@ void Map3DTerrain::startLoad(const TilePtr &tile)
 
     // picture
     const QVariant map = m_loader ? m_loader->property("mapIndex") : QVariant();
-    if (!map.isValid()) {
+    // a map that starts at a closer zoom has nothing to give of this one
+    tile->imageNone = tile->id.z < m_minZoom;
+    if (!map.isValid() || tile->imageNone) {
         tile->imageDone = tile->imageFailed = true;
     } else {
         const quint64 uid = ((quint64) map.toUInt() << 56) | key;
@@ -619,7 +622,8 @@ void Map3DTerrain::advance(const TilePtr &tile)
             tile->ready = true;
             tile->picture = !tile->imageFailed;
             tile->flat = tile->elevFailed;
-            tile->blank = tile->imageFailed || tile->elevFailed;
+            // a picture the map has none of is not one that failed: not asked again
+            tile->blank = (tile->imageFailed && !tile->imageNone) || tile->elevFailed;
             tile->pause = RetryPause;
             tile->retry = tile->blank ? QDateTime::currentMSecsSinceEpoch() + RetryPause : 0;
             tile->image.clear();
