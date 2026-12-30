@@ -6,7 +6,7 @@ layout(location = 2) in vec4 params;   // side (-1, 1); 1 at the start, -1 at th
 layout(location = 3) in vec4 color;
 
 layout(location = 0) out vec4 v_color;
-layout(location = 1) out vec2 v_dash;
+layout(location = 1) out vec3 v_dash;
 
 layout(std140, binding = 0) uniform buf
 {
@@ -21,7 +21,7 @@ void main()
     float wmin = ubuf.view.z;
 
     v_color = vec4(color.rgb, color.a * ubuf.view.w);
-    v_dash = vec2(0.0, params.w);
+    v_dash = vec3(0.0, params.w, 1.0);
 
     if (a.w < wmin && b.w < wmin) {
         // all of it is behind the camera
@@ -43,7 +43,11 @@ void main()
     vec2 n = vec2(-d.y, d.x);
     vec2 offset = (n * params.x - d * params.y) * params.z * 0.5;
 
-    v_dash.x = params.y > 0.0 ? 0.0 : len;
+    // The place along the segment is counted in pixels: it is to change evenly over the
+    // screen, not over the distance. Given multiplied by w, with w, the division in the
+    // fragment shader takes the perspective out of it
+    v_dash.x = (params.y > 0.0 ? 0.0 : len) * a.w;
+    v_dash.z = a.w;
 
     a.xy += offset / ubuf.view.xy * a.w;
     gl_Position = a;
