@@ -1207,7 +1207,9 @@ QVector3D Map3DView::ray(const QPointF &pos) const
 bool Map3DView::pickLevel(const QPointF &pos, double h, double *mx, double *my) const
 {
     const QVector3D d = ray(pos);
-    if (d.z() > -1e-3f)
+    // along the level: never there. Up is as good as down, the level may be above the
+    // camera, as a waypoint is. What is behind the camera is told by the distance
+    if (std::abs(d.z()) < 1e-3f)
         return false;
     const double t = (h - m_eye.z()) / d.z();
     if (t <= 0 || t > m_farPlane)
