@@ -132,6 +132,8 @@ void Map3D::bindUnit()
             connect(item, &MissionItem::geoPathChanged, m_watcher, later);
             connect(item, &MissionItem::coordinateChanged, m_watcher, later);
             connect(item, &MissionItem::selectedChanged, m_watcher, later);
+            // put at another place of its group: the marks name the items by their places
+            connect(item, &Fact::numChanged, m_watcher, later);
             if (auto wp = qobject_cast<Waypoint *>(item)) {
                 connect(wp->f_altitude, &Fact::valueChanged, m_watcher, later);
                 connect(wp->f_amsl, &Fact::valueChanged, m_watcher, later);
