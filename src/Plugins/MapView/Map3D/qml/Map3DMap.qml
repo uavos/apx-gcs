@@ -177,7 +177,7 @@ Item {
         }
     }
 
-    // Marks of the waypoints, runways and points, where they are seen: the squares of the flat map,
+    // Marks of the waypoints, runways, taxiways and points, where they are seen: the squares of the flat map,
     // of its size. A click chooses the item, one more opens it. The item chosen is moved by
     // its mark: a waypoint at its altitude, the others over the ground. The white marks of
     // a runway are its end and the start of its approach: they turn it and make them longer
@@ -268,6 +268,7 @@ Item {
                      : label.alarmed ? "#ffdead"
                      : label.kind === "wp" ? MapCommon.Style.cWaypoint
                      : label.kind === "rw" ? MapCommon.Style.cRunway
+                     : label.kind === "tw" ? MapCommon.Style.cTaxiway
                                            : MapCommon.Style.cPoint
                 textColor: label.alarmed ? "#ff0000" : label.handle || label.kind === "wp" ? "black" : "white"
             }

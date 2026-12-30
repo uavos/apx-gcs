@@ -29,6 +29,7 @@
 #include <Mission/MissionGroup.h>
 #include <Mission/Poi.h>
 #include <Mission/Runway.h>
+#include <Mission/Taxiway.h>
 #include <Mission/UnitMission.h>
 #include <Mission/Waypoint.h>
 
@@ -118,6 +119,7 @@ void Map3D::bindUnit()
     auto mission = m_unit->f_mission;
     for (MissionGroup *group : {static_cast<MissionGroup *>(mission->f_wp),
                                 static_cast<MissionGroup *>(mission->f_rw),
+                                static_cast<MissionGroup *>(mission->f_tw),
                                 static_cast<MissionGroup *>(mission->f_pi)}) {
         connect(group, &MissionGroup::distanceChanged, m_watcher, later);
         // items added or removed: those there now are watched
@@ -268,6 +270,7 @@ void Map3D::rebuild()
     QList<Map3DLeg> legs;
     QList<Map3DRunway> runways;
     QList<Map3DPoint> points;
+    QList<Map3DTaxiway> taxiways;
     double ref = qQNaN();
 
     if (m_unit && m_unit->f_mission) {
@@ -333,8 +336,20 @@ void Map3D::rebuild()
             p.selected = poi->selected();
             points.append(p);
         }
+        for (int i = 0; i < mission->f_tw->size(); ++i) {
+            auto tw = qobject_cast<Taxiway *>(mission->f_tw->child(i));
+            if (!tw)
+                continue;
+            Map3DTaxiway t;
+            t.coordinate = tw->coordinate();
+            t.path = tw->geoPath().path();
+            t.title = QString::number(tw->num() + 1);
+            t.index = i;
+            t.selected = tw->selected();
+            taxiways.append(t);
+        }
     }
-    m_scene->set(legs, runways, points, ref);
+    m_scene->set(legs, runways, points, taxiways, ref);
 }
 
 MissionGroup *Map3D::group(const QString &kind) const
@@ -348,6 +363,8 @@ MissionGroup *Map3D::group(const QString &kind) const
         return mission->f_rw;
     if (kind == "poi")
         return mission->f_pi;
+    if (kind == "tw")
+        return mission->f_tw;
     return nullptr;
 }
 
@@ -397,7 +414,8 @@ void Map3D::itemMoved(const QString &kind, int index, const QGeoCoordinate &coor
 
 void Map3D::deselectItems()
 {
-    for (const auto &kind : {QStringLiteral("wp"), QStringLiteral("rw"), QStringLiteral("poi")}) {
+    for (const auto &kind : {QStringLiteral("wp"), QStringLiteral("rw"), QStringLiteral("poi"),
+                             QStringLiteral("tw")}) {
         auto g = group(kind);
         if (!g)
             continue;

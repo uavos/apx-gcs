@@ -64,6 +64,16 @@ struct Map3DPoint
     bool selected{};
 };
 
+// a way on the ground, from the taxiway point before to this one
+struct Map3DTaxiway
+{
+    QGeoCoordinate coordinate;
+    QList<QGeoCoordinate> path; // empty of the first one
+    QString title;
+    int index{};
+    bool selected{};
+};
+
 // a point of the path flown
 struct Map3DTrackPoint
 {
@@ -83,17 +93,20 @@ public:
     QList<Map3DLeg> legs;
     QList<Map3DRunway> runways;
     QList<Map3DPoint> points;
+    QList<Map3DTaxiway> taxiways;
     // height of the home above the sea [m], NaN when it is not known
     double refHmsl{qQNaN()};
 
     void set(const QList<Map3DLeg> &l,
              const QList<Map3DRunway> &r,
              const QList<Map3DPoint> &p,
+             const QList<Map3DTaxiway> &t,
              double ref)
     {
         legs = l;
         runways = r;
         points = p;
+        taxiways = t;
         refHmsl = ref;
         emit changed();
     }

@@ -56,6 +56,7 @@ const QColor ColorRunwayActive(0x37, 0x79, 0xC5); // under the runway to land on
 const QColor ColorRunwayAxis(0, 0, 0, 150);
 const QColor ColorTaPath(0xFF, 0x8C, 0x00);
 const QColor ColorTaPathActive(0x1E, 0x50, 0xC8);
+const QColor ColorTaxiway(0x37, 0x64, 0x79); // as the flat map
 const QColor ColorLegs[] = {
     QColor(0, 255, 255),  // as planned
     QColor(0, 200, 0),    // the first
@@ -836,6 +837,20 @@ void Map3DView::rebuildRoute()
             if (!ground(p.coordinate, &g))
                 g = ref;
             label(p.coordinate, g, p.title, "poi", p.index, p.selected);
+        }
+
+        // the ways on the ground, from one point to the next
+        for (const auto &tw : std::as_const(m_scene->taxiways)) {
+            if (!tw.coordinate.isValid())
+                continue;
+            for (int i = 1; i < tw.path.size(); ++i) {
+                const auto pts = laid(tw.path.at(i - 1), tw.path.at(i), 1.2);
+                under.polyline(pts, ColorTaxiway, tw.selected ? 4.5f : 3, 1.5f);
+            }
+            double g;
+            if (!ground(tw.coordinate, &g))
+                g = ref;
+            label(tw.coordinate, g + 1.2, tw.title, "tw", tw.index, tw.selected);
         }
     }
 

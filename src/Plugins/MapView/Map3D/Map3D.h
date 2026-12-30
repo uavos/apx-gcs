@@ -55,7 +55,7 @@ public:
     bool follow() const { return m_follow; }
     void setFollow(bool v);
 
-    // Mission items by their names in the view: kind is wp, rw or poi, index is of the item
+    // Mission items by their names in the view: kind is wp, rw, poi or tw, index is of the item
     // in its list; rwe and rwa are the end of a runway and the start of its approach.
     // Clicked: chosen, and opened when chosen already
     Q_INVOKABLE void itemClicked(const QString &kind, int index);
