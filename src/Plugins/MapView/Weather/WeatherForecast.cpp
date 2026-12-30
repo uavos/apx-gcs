@@ -57,17 +57,22 @@ WeatherSample WeatherSample::mix(const WeatherSample &a, const WeatherSample &b,
         return a;
     static constexpr double WeatherSample::*fields[] = {
         &WeatherSample::u,          &WeatherSample::v,          &WeatherSample::t,
-        &WeatherSample::p,          &WeatherSample::cloud,      &WeatherSample::cloudBase,
-        &WeatherSample::cloudTotal, &WeatherSample::cloudLow,   &WeatherSample::cloudMid,
-        &WeatherSample::cloudHigh,  &WeatherSample::freezing,   &WeatherSample::elevation,
-        &WeatherSample::t2m,        &WeatherSample::dew,        &WeatherSample::qnh,
-        &WeatherSample::precip,     &WeatherSample::precipProb, &WeatherSample::gusts,
+        &WeatherSample::p,          &WeatherSample::cloud,      &WeatherSample::cloudTotal,
+        &WeatherSample::cloudLow,   &WeatherSample::cloudMid,   &WeatherSample::cloudHigh,
+        &WeatherSample::freezing,   &WeatherSample::elevation,  &WeatherSample::t2m,
+        &WeatherSample::dew,        &WeatherSample::qnh,        &WeatherSample::precip,
+        &WeatherSample::precipProb, &WeatherSample::gusts,
     };
     WeatherSample r = k < 0.5 ? a : b; // the weather code of the nearest
     for (auto f : fields) {
         const double va = a.*f, vb = b.*f;
         r.*f = qIsNaN(va) ? vb : qIsNaN(vb) ? va : va + (vb - va) * k;
     }
+    // The cloud base has no value where there is no cloud layer: that is not a value
+    // missing, to be taken from the other. Between a clear sky and a layer it is of the
+    // nearest, as r has it: a clear hour gets no cloud base of the hour after
+    if (!qIsNaN(a.cloudBase) && !qIsNaN(b.cloudBase))
+        r.cloudBase = a.cloudBase + (b.cloudBase - a.cloudBase) * k;
     return r;
 }
 
