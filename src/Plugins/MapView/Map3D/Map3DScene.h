@@ -73,6 +73,29 @@ struct Map3DTaxiway
     int index{};
     bool selected{};
 };
+// a zone of the air: a body from its bottom to its top
+struct Map3DZone
+{
+    enum Shape { Circle, Polygon, Line };
+    int shape{};
+    QGeoCoordinate coordinate;    // the centre of a circle, the start of a line, the mark
+    double radius{};              // of a circle [m]
+    QList<QGeoCoordinate> points; // of a polygon; the end of a line
+    double top{};    // [m] above the sea, 0: no limit
+    double bottom{}; // [m] above the sea, 0: the ground
+    QColor color;
+    bool keepIn{}; // to stay in, the others are to stay out of
+    QString title;
+    int index{};
+    bool selected{};
+
+    bool operator==(const Map3DZone &o) const
+    {
+        return shape == o.shape && coordinate == o.coordinate && radius == o.radius && points == o.points
+               && top == o.top && bottom == o.bottom && color == o.color && keepIn == o.keepIn
+               && title == o.title && index == o.index && selected == o.selected;
+    }
+};
 
 // a point of the path flown
 struct Map3DTrackPoint
@@ -111,6 +134,17 @@ public:
         emit changed();
     }
 
+    // The zones are told apart from the rest: they are many triangles, and stay as they are
+    // while a waypoint is moved
+    QList<Map3DZone> zones;
+    void setZones(const QList<Map3DZone> &v)
+    {
+        if (zones == v)
+            return;
+        zones = v;
+        emit zonesChanged();
+    }
+
     // The path flown by the unit shown. Written by the plugin all the time, whether a view
     // is there or not: a view opened later shows the whole of it
     QList<Map3DTrackPoint> track;
@@ -131,6 +165,7 @@ public:
 
 signals:
     void changed();
+    void zonesChanged();
     // appended: one point more at the end, the others are as they were
     void trackChanged(bool appended);
 };

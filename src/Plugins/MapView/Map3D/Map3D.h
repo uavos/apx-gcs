@@ -55,7 +55,7 @@ public:
     bool follow() const { return m_follow; }
     void setFollow(bool v);
 
-    // Mission items by their names in the view: kind is wp, rw, poi or tw, index is of the item
+    // Mission items by their names in the view: kind is wp, rw, poi, tw or geo, index is of the item
     // in its list; rwe and rwa are the end of a runway and the start of its approach.
     // Clicked: chosen, and opened when chosen already
     Q_INVOKABLE void itemClicked(const QString &kind, int index);
@@ -76,8 +76,10 @@ private:
     QPointer<Unit> m_unit;
     QObject *m_watcher{};
     QTimer m_rebuildTimer;
+    QTimer m_zonesTimer;
     void bindUnit();
     void rebuild();
+    void rebuildZones();
     MissionGroup *group(const QString &kind) const;
     MissionItem *item(const QString &kind, int index) const;
     void select(MissionItem *it);

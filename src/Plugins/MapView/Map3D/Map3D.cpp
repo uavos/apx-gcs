@@ -27,6 +27,7 @@
 #include <Fleet/Fleet.h>
 #include <Fleet/Unit.h>
 #include <Mission/MissionGroup.h>
+#include <Mission/Geo.h>
 #include <Mission/Poi.h>
 #include <Mission/Runway.h>
 #include <Mission/Taxiway.h>
@@ -53,6 +54,9 @@ Map3D::Map3D(Fact *parent)
     m_rebuildTimer.setSingleShot(true);
     m_rebuildTimer.setInterval(50);
     connect(&m_rebuildTimer, &QTimer::timeout, this, &Map3D::rebuild);
+    m_zonesTimer.setSingleShot(true);
+    m_zonesTimer.setInterval(30);
+    connect(&m_zonesTimer, &QTimer::timeout, this, &Map3D::rebuildZones);
 
     // the paths flown are written from now on, of the units there and of those to come
     auto fleet = Fleet::instance();
@@ -76,8 +80,10 @@ void Map3D::setShow(bool v)
     m_show = v;
     emit showChanged();
     // the mission is read when it is looked at
-    if (m_show)
+    if (m_show) {
         m_rebuildTimer.start();
+        m_zonesTimer.start();
+    }
 }
 
 void Map3D::setFollow(bool v)
@@ -109,6 +115,7 @@ void Map3D::bindUnit()
     }
     m_unit = Fleet::instance()->current();
     m_rebuildTimer.start();
+    m_zonesTimer.start();
     watchUnit(m_unit);
     m_scene->setTrack(m_tracks.value(m_unit).points, !m_unit || !m_unit->isReplay());
     if (!m_unit || !m_unit->f_mission)
@@ -116,6 +123,10 @@ void Map3D::bindUnit()
 
     m_watcher = new QObject(this);
     auto later = [this]() { m_rebuildTimer.start(); };
+    auto zonesLater = [this]() {
+        if (!m_zonesTimer.isActive())
+            m_zonesTimer.start();
+    };
     auto mission = m_unit->f_mission;
     for (MissionGroup *group : {static_cast<MissionGroup *>(mission->f_wp),
                                 static_cast<MissionGroup *>(mission->f_rw),
@@ -154,6 +165,26 @@ void Map3D::bindUnit()
     }
     if (auto ref = refFact(m_unit))
         connect(ref, &Fact::valueChanged, m_watcher, later);
+
+    // the zones
+    MissionGroup *zones = mission->f_geo;
+    connect(zones, &Fact::sizeChanged, m_watcher, [this]() {
+        QMetaObject::invokeMethod(this, &Map3D::bindUnit, Qt::QueuedConnection);
+    });
+    for (int i = 0; i < zones->size(); ++i) {
+        auto geo = qobject_cast<Geo *>(zones->child(i));
+        if (!geo)
+            continue;
+        connect(geo, &MissionItem::coordinateChanged, m_watcher, zonesLater);
+        connect(geo, &MissionItem::selectedChanged, m_watcher, zonesLater);
+        connect(geo, &Fact::numChanged, m_watcher, zonesLater);
+        connect(geo, &Fact::titleChanged, m_watcher, zonesLater);
+        connect(geo, &Fact::optsChanged, m_watcher, zonesLater); // its colour
+        connect(geo, &Geo::polygonChanged, m_watcher, zonesLater);
+        connect(geo->f_p2, &MissionPoint::coordinateChanged, m_watcher, zonesLater);
+        for (Fact *f : {geo->f_role, geo->f_shape, geo->f_top, geo->f_bottom, geo->f_radius})
+            connect(f, &Fact::valueChanged, m_watcher, zonesLater);
+    }
 }
 
 void Map3D::watchUnit(Unit *unit)
@@ -352,6 +383,49 @@ void Map3D::rebuild()
     m_scene->set(legs, runways, points, taxiways, ref);
 }
 
+void Map3D::rebuildZones()
+{
+    if (!show())
+        return;
+
+    QList<Map3DZone> zones;
+    if (m_unit && m_unit->f_mission) {
+        MissionGroup *group = m_unit->f_mission->f_geo;
+        for (int i = 0; i < group->size(); ++i) {
+            auto geo = qobject_cast<Geo *>(group->child(i));
+            if (!geo)
+                continue;
+            Map3DZone z;
+            z.coordinate = geo->coordinate();
+            switch ((xbus::mission::geo_s::shape_e) geo->f_shape->value().toInt()) {
+            case xbus::mission::geo_s::CIRCLE:
+                z.shape = Map3DZone::Circle;
+                z.radius = std::abs(geo->f_radius->value().toDouble());
+                break;
+            case xbus::mission::geo_s::POLYGON:
+                z.shape = Map3DZone::Polygon;
+                z.points = geo->polygon().perimeter();
+                break;
+            case xbus::mission::geo_s::LINE:
+                z.shape = Map3DZone::Line;
+                z.points.append(geo->f_p2->coordinate());
+                break;
+            }
+            z.top = geo->f_top->value().toDouble();
+            z.bottom = geo->f_bottom->value().toDouble();
+            z.color = QColor(geo->opts().value("color").toString());
+            if (!z.color.isValid())
+                z.color = QColor(0xE6, 0x51, 0x00);
+            z.keepIn = geo->f_role->value().toInt() == xbus::mission::geo_s::SAFE;
+            z.title = geo->title();
+            z.index = i;
+            z.selected = geo->selected();
+            zones.append(z);
+        }
+    }
+    m_scene->setZones(zones);
+}
+
 MissionGroup *Map3D::group(const QString &kind) const
 {
     if (!m_unit || !m_unit->f_mission)
@@ -365,6 +439,8 @@ MissionGroup *Map3D::group(const QString &kind) const
         return mission->f_pi;
     if (kind == "tw")
         return mission->f_tw;
+    if (kind == "geo")
+        return mission->f_geo;
     return nullptr;
 }
 
@@ -415,7 +491,7 @@ void Map3D::itemMoved(const QString &kind, int index, const QGeoCoordinate &coor
 void Map3D::deselectItems()
 {
     for (const auto &kind : {QStringLiteral("wp"), QStringLiteral("rw"), QStringLiteral("poi"),
-                             QStringLiteral("tw")}) {
+                             QStringLiteral("tw"), QStringLiteral("geo")}) {
         auto g = group(kind);
         if (!g)
             continue;

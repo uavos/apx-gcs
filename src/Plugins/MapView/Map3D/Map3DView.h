@@ -61,7 +61,7 @@ struct Map3DFrame
         quint32 revision{};
         QMatrix4x4 model;
     };
-    enum { Route, Unit, LinesCount };
+    enum { Route, Zones, Unit, LinesCount };
     Lines lines[LinesCount];
 
     // coloured triangles: see Map3DView::MeshVertexSize
@@ -73,7 +73,7 @@ struct Map3DFrame
         bool flat{};
         bool visible{};
     };
-    enum { Curtain, Aircraft, MeshCount };
+    enum { ZoneBodies, Curtain, Aircraft, MeshCount };
     Mesh mesh[MeshCount];
 };
 
@@ -289,6 +289,13 @@ private:
     double m_routeX{};
     double m_routeY{};
     void rebuildRoute();
+    // the zones, apart: they stay as they are while the rest of the mission is changed
+    double m_zonesX{};
+    double m_zonesY{};
+    void rebuildZones();
+    QVariantList m_routeLabels;
+    QVariantList m_zoneLabels;
+    void publishLabels();
 
     // the path flown, as the scene has it
     struct TrackPoint

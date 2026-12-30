@@ -464,8 +464,9 @@ void Map3DRenderer::render(QRhiCommandBuffer *cb)
         char data[MeshUbufSize];
         put(data, (fm.flat ? viewProjFlat : viewProj) * fm.model);
         put(data + 64, fm.model);
-        // the curtain is of one colour, whatever side the sun is on
-        put(data + 128, SunDir, i == Map3DFrame::Curtain ? 1.f : 0.68f);
+        // the curtain is of one colour, whatever side the sun is on; the walls of a zone
+        // differ a little by it, to be seen as a body
+        put(data + 128, SunDir, i == Map3DFrame::Curtain ? 1.f : i == Map3DFrame::ZoneBodies ? 0.8f : 0.68f);
         u->updateDynamicBuffer(m.ubuf.get(), 0, MeshUbufSize, data);
     }
 
@@ -493,7 +494,7 @@ void Map3DRenderer::render(QRhiCommandBuffer *cb)
         }
     }
 
-    // the curtain under the path flown, before the lines over it
+    // the zones and the curtain under the path flown, before the lines over them
     auto drawMesh = [&](int i, int pipeline) {
         const auto &m = m_mesh[i];
         if (!m_frame.mesh[i].visible || m.count == 0)
@@ -504,6 +505,7 @@ void Map3DRenderer::render(QRhiCommandBuffer *cb)
         cb->setVertexInput(0, 1, &in);
         cb->draw(m.count);
     };
+    drawMesh(Map3DFrame::ZoneBodies, 1);
     drawMesh(Map3DFrame::Curtain, 1);
 
     for (int pass = 0; pass < 2; ++pass) {

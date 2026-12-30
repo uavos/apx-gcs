@@ -57,6 +57,9 @@ const QColor ColorRunwayAxis(0, 0, 0, 150);
 const QColor ColorTaPath(0xFF, 0x8C, 0x00);
 const QColor ColorTaPathActive(0x1E, 0x50, 0xC8);
 const QColor ColorTaxiway(0x37, 0x64, 0x79); // as the flat map
+// a zone with no top is drawn so high over the ground, fading
+constexpr double ZoneOpenHeight = 600;
+constexpr int ZoneCircleSteps = 64;
 const QColor ColorLegs[] = {
     QColor(0, 255, 255),  // as planned
     QColor(0, 200, 0),    // the first
@@ -116,6 +119,21 @@ struct MeshBuilder
             *p++ = col.redF(), *p++ = col.greenF(), *p++ = col.blueF(), *p++ = col.alphaF();
         }
     }
+    // a wall: a and b below, of one colour, c over b and d over a, of another
+    void wall(const QVector3D &a, const QVector3D &b, const QVector3D &c, const QVector3D &d,
+              const QVector3D &n, const QColor &low, const QColor &high)
+    {
+        const int at = data.size();
+        data.resize(at + 6 * Map3DView::MeshVertexSize);
+        float *p = reinterpret_cast<float *>(data.data() + at);
+        auto vertex = [&](const QVector3D &v, const QColor &col) {
+            *p++ = v.x(), *p++ = v.y(), *p++ = v.z();
+            *p++ = n.x(), *p++ = n.y(), *p++ = n.z();
+            *p++ = col.redF(), *p++ = col.greenF(), *p++ = col.blueF(), *p++ = col.alphaF();
+        };
+        vertex(a, low), vertex(b, low), vertex(c, high);
+        vertex(a, low), vertex(c, high), vertex(d, high);
+    }
     // a face that looks away from a point
     void face(const QVector3D &a, const QVector3D &b, const QVector3D &c, const QVector3D &from, const QColor &col)
     {
@@ -130,6 +148,57 @@ struct MeshBuilder
         face(a, c, d, from, col);
     }
 };
+
+// A polygon cut into triangles, ear by ear: three indices of its points for each.
+// One that crosses itself is cut as far as it goes
+QList<int> triangulate(const QList<QPointF> &p)
+{
+    QList<int> out;
+    const int n = p.size();
+    if (n < 3)
+        return out;
+    double area = 0;
+    for (int i = 0; i < n; ++i) {
+        const auto &a = p.at(i), &b = p.at((i + 1) % n);
+        area += a.x() * b.y() - b.x() * a.y();
+    }
+    const double sign = area >= 0 ? 1 : -1;
+    auto cross = [&](int a, int b, int c) {
+        return ((p.at(b).x() - p.at(a).x()) * (p.at(c).y() - p.at(a).y())
+                - (p.at(b).y() - p.at(a).y()) * (p.at(c).x() - p.at(a).x()))
+               * sign;
+    };
+    QList<int> idx(n);
+    for (int i = 0; i < n; ++i)
+        idx[i] = i;
+    while (idx.size() > 3) {
+        bool cut = false;
+        const int m = idx.size();
+        for (int i = 0; i < m && !cut; ++i) {
+            const int a = idx.at((i + m - 1) % m), b = idx.at(i), c = idx.at((i + 1) % m);
+            if (cross(a, b, c) < 0)
+                continue; // the corner looks inwards
+            bool inside = false;
+            for (int k : std::as_const(idx)) {
+                if (k == a || k == b || k == c)
+                    continue;
+                if (cross(a, b, k) > 0 && cross(b, c, k) > 0 && cross(c, a, k) > 0) {
+                    inside = true;
+                    break;
+                }
+            }
+            if (inside)
+                continue;
+            out << a << b << c;
+            idx.removeAt(i);
+            cut = true;
+        }
+        if (!cut)
+            return out;
+    }
+    out << idx.at(0) << idx.at(1) << idx.at(2);
+    return out;
+}
 
 // The aircraft: x to the right wing, y to the nose, z up; about 2 units long and wide
 QByteArray aircraftMesh()
@@ -237,7 +306,10 @@ Map3DView::Map3DView(QQuickItem *parent)
     // the mission is drawn anew as the ground under it gets known
     m_routeTimer.setSingleShot(true);
     m_routeTimer.setInterval(300);
-    connect(&m_routeTimer, &QTimer::timeout, this, &Map3DView::rebuildRoute);
+    connect(&m_routeTimer, &QTimer::timeout, this, [this]() {
+        rebuildRoute();
+        rebuildZones();
+    });
 
     m_settleTimer.setSingleShot(true);
     m_settleTimer.setInterval(250);
@@ -314,10 +386,12 @@ void Map3DView::setScene(QObject *v)
     m_scene = scene;
     if (m_scene) {
         connect(m_scene, &Map3DScene::changed, this, &Map3DView::rebuildRoute);
+        connect(m_scene, &Map3DScene::zonesChanged, this, &Map3DView::rebuildZones);
         connect(m_scene, &Map3DScene::trackChanged, this, &Map3DView::readTrack);
     }
     emit sceneChanged();
     rebuildRoute();
+    rebuildZones();
     readTrack(false);
 }
 
@@ -857,10 +931,191 @@ void Map3DView::rebuildRoute()
     auto &l = m_frame.lines[Map3DFrame::Route];
     l.vertices = under.data + over.data;
     ++l.revision;
-    if (labels != m_labels) {
-        m_labels = labels;
-        emit labelsChanged();
+    m_routeLabels = labels;
+    publishLabels();
+    refresh();
+}
+
+void Map3DView::publishLabels()
+{
+    // the zones first: the marks of the others are found by their numbers, and stay there
+    // when the zones are fewer or more
+    const QVariantList labels = m_routeLabels + m_zoneLabels;
+    if (labels == m_labels)
+        return;
+    m_labels = labels;
+    emit labelsChanged();
+}
+
+// The zones: bodies that are seen through, from the bottom of a zone (the ground when it has
+// none) to its top. One with no top fades into the air
+void Map3DView::rebuildZones()
+{
+    LineBuilder lines;
+    MeshBuilder mesh;
+    QVariantList labels;
+
+    bool anchored = false;
+    auto plane = [&](const QGeoCoordinate &c) {
+        const double mx = mercX(c.longitude()), my = mercY(c.latitude());
+        if (!anchored) {
+            m_zonesX = mx;
+            m_zonesY = my;
+            anchored = true;
+        }
+        return QPointF(mx - m_zonesX, my - m_zonesY);
+    };
+    auto ground = [this](const QGeoCoordinate &c, double *h) {
+        float g = 0;
+        const bool ok = m_terrain->height(mercX(c.longitude()), mercY(c.latitude()), &g, true);
+        *h = g;
+        return ok;
+    };
+
+    const QList<Map3DZone> none;
+    for (const auto &z : m_scene ? m_scene->zones : none) {
+        if (!z.coordinate.isValid())
+            continue;
+
+        // the edge of the zone, in pieces short enough to lie on the ground;
+        // the corners are remembered: the top is cut by them
+        QList<QGeoCoordinate> rim;
+        QList<int> corners;
+        bool closed = true;
+        auto edge = [&](const QGeoCoordinate &a, const QGeoCoordinate &b) {
+            const double len = a.distanceTo(b);
+            const double az = a.azimuthTo(b);
+            const int n = qBound(1, int(len / 250), 24);
+            corners.append(rim.size());
+            for (int i = 0; i < n; ++i)
+                rim.append(i == 0 ? a : a.atDistanceAndAzimuth(len * i / n, az));
+        };
+        if (z.shape == Map3DZone::Circle) {
+            if (z.radius <= 0)
+                continue;
+            for (int i = 0; i < ZoneCircleSteps; ++i) {
+                corners.append(rim.size());
+                rim.append(z.coordinate.atDistanceAndAzimuth(z.radius, 360.0 * i / ZoneCircleSteps));
+            }
+        } else if (z.shape == Map3DZone::Polygon) {
+            if (z.points.size() < 3)
+                continue;
+            for (int i = 0; i < z.points.size(); ++i)
+                edge(z.points.at(i), z.points.at((i + 1) % z.points.size()));
+        } else {
+            if (z.points.isEmpty() || !z.points.first().isValid())
+                continue;
+            edge(z.coordinate, z.points.first());
+            corners.append(rim.size());
+            rim.append(z.points.first());
+            closed = false;
+        }
+
+        double base = 0;
+        ground(z.coordinate, &base);
+        QList<QPointF> at;
+        QList<double> low;
+        double highest = base;
+        for (const auto &c : std::as_const(rim)) {
+            double g;
+            if (!ground(c, &g))
+                g = base;
+            highest = qMax(highest, g);
+            at.append(plane(c));
+            low.append(z.bottom > 0 ? z.bottom : g);
+        }
+        const bool open = z.top <= 0;
+        const double top = open ? qMax(highest, z.bottom) + ZoneOpenHeight : z.top;
+
+        // a zone to stay in is all around: hardly seen, not to hide what is in it
+        const float strength = (z.selected ? 0.5f : 0.34f) * (z.keepIn ? 0.45f : 1.f);
+        QColor colLow = z.color, colHigh = z.color, colCap = z.color;
+        colLow.setAlphaF(strength);
+        colHigh.setAlphaF(open ? 0 : strength * 0.45f);
+        colCap.setAlphaF(strength * 0.55f);
+        QColor colLine = z.color.lighter(125);
+        colLine.setAlphaF(z.selected ? 1 : 0.85f);
+
+        // walls, each looking out of the zone
+        const int n = rim.size();
+        double area = 0;
+        for (int i = 0; i < n; ++i) {
+            const auto &a = at.at(i), &b = at.at((i + 1) % n);
+            area += a.x() * b.y() - b.x() * a.y();
+        }
+        const float out = area >= 0 ? 1 : -1;
+        QList<QVector3D> ringLow, ringTop;
+        for (int i = 0; i < n; ++i) {
+            ringLow.append(QVector3D(at.at(i).x(), at.at(i).y(), low.at(i) + 1.5));
+            ringTop.append(QVector3D(at.at(i).x(), at.at(i).y(), qMax(top, low.at(i) + 1)));
+        }
+        for (int i = 0; i < (closed ? n : n - 1); ++i) {
+            const int j = (i + 1) % n;
+            const QVector3D a(at.at(i).x(), at.at(i).y(), low.at(i));
+            const QVector3D b(at.at(j).x(), at.at(j).y(), low.at(j));
+            QVector3D nrm(b.y() - a.y(), a.x() - b.x(), 0);
+            nrm.normalize();
+            nrm *= out;
+            mesh.wall(a, b, ringTop.at(j), ringTop.at(i), nrm, colLow, colHigh);
+        }
+        if (closed) {
+            ringLow.append(ringLow.first());
+            ringTop.append(ringTop.first());
+        }
+
+        // the top and the bottom, when the zone has them
+        if (closed && (!open || z.bottom > 0)) {
+            QList<QPointF> poly;
+            for (int i : std::as_const(corners))
+                poly.append(at.at(i));
+            const QList<int> tri = triangulate(poly);
+            auto cap = [&](double h, const QVector3D &nrm) {
+                for (int i = 0; i + 2 < tri.size(); i += 3) {
+                    const auto &a = poly.at(tri.at(i)), &b = poly.at(tri.at(i + 1)), &c = poly.at(tri.at(i + 2));
+                    mesh.triangle(QVector3D(a.x(), a.y(), h), QVector3D(b.x(), b.y(), h),
+                                  QVector3D(c.x(), c.y(), h), nrm, colCap);
+                }
+            };
+            if (!open)
+                cap(top, QVector3D(0, 0, 1));
+            if (z.bottom > 0)
+                cap(z.bottom, QVector3D(0, 0, 1));
+        }
+
+        // edges: around the bottom and the top, and up the corners
+        lines.polyline(ringLow, colLine, z.selected ? 3.5f : 2.5f, 1);
+        if (!open) {
+            lines.polyline(ringTop, colLine, z.selected ? 2.5f : 1.8f, 0);
+            QColor colUp = colLine;
+            colUp.setAlphaF(0.5f);
+            // of a circle every eighth part of it
+            const int step = z.shape == Map3DZone::Circle ? ZoneCircleSteps / 8 : 1;
+            for (int k = 0; k < corners.size(); k += step) {
+                const int i = corners.at(k);
+                lines.segment(ringLow.at(i), ringTop.at(i), colUp, 1.2f, 0);
+            }
+        }
+
+        QVariantMap m;
+        m["lat"] = z.coordinate.latitude();
+        m["lon"] = z.coordinate.longitude();
+        m["hmsl"] = z.bottom > 0 ? qMax(z.bottom, base) : base;
+        m["title"] = z.title;
+        m["kind"] = QStringLiteral("geo");
+        m["index"] = z.index;
+        m["selected"] = z.selected;
+        m["color"] = z.color;
+        labels.append(m);
     }
+
+    auto &l = m_frame.lines[Map3DFrame::Zones];
+    l.vertices = lines.data;
+    ++l.revision;
+    auto &b = m_frame.mesh[Map3DFrame::ZoneBodies];
+    b.vertices = mesh.data;
+    ++b.revision;
+    m_zoneLabels = labels;
+    publishLabels();
     refresh();
 }
 
@@ -1184,6 +1439,10 @@ void Map3DView::prepare()
     };
     m_frame.lines[Map3DFrame::Route].model = place(m_routeX, m_routeY);
     m_frame.lines[Map3DFrame::Unit].model = place(m_unitX, m_unitY);
+    m_frame.lines[Map3DFrame::Zones].model = place(m_zonesX, m_zonesY);
+    auto &zones = m_frame.mesh[Map3DFrame::ZoneBodies];
+    zones.model = place(m_zonesX, m_zonesY);
+    zones.visible = !zones.vertices.isEmpty();
     auto &curtain = m_frame.mesh[Map3DFrame::Curtain];
     curtain.model = place(m_unitX, m_unitY);
     curtain.visible = !curtain.vertices.isEmpty();
