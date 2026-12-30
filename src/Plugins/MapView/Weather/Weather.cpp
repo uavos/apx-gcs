@@ -709,8 +709,21 @@ void Weather::compute()
     // this one is in progress or has failed) is not the weather of this route
     static const QList<ForecastNode> none;
     const auto &nodes = nodesCover(forecastNodes(), forecast_far_m) ? _nodes : none;
-    const double ref = _refValid ? _refHmsl : (nodes.isEmpty() ? 0 : nodes.first().elevation);
     const qint64 depart = departEpoch();
+    double ref = _refValid ? _refHmsl : 0;
+    if (!_refValid && !nodes.isEmpty()) {
+        // The places of the forecast keep the order they were asked in, which is not
+        // the order of this route when it was turned around: the place is looked for
+        QGeoCoordinate start;
+        for (const auto &leg : _legs) {
+            if (!leg.path.path().isEmpty()) {
+                start = leg.path.path().first();
+                break;
+            }
+        }
+        const double h = start.isValid() ? sampleNodes(nodes, start, 0, depart).elevation : qQNaN();
+        ref = qIsNaN(h) ? nodes.first().elevation : h;
+    }
     double ias = f_airspeed->value().toDouble();
     if (!(ias > 0))
         ias = airspeed_default;
