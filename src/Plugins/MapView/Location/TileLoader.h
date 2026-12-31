@@ -236,6 +236,8 @@ private:
     QHash<QString, QString> _folderNames; // provider names, by path
     QFileSystemWatcher _watcher;
     QTimer _scanTimer; // files are read once they are written to no more
+    QTimer _absentTimer; // runs while a folder is not there
+    void watchAbsent();
     QStringList folderPaths();
     void setFolderPaths(const QStringList &paths);
     bool scanFolder(const QString &path);

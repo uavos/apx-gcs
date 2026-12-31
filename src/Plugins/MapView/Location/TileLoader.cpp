@@ -54,6 +54,7 @@
 #define REFUSED_PAUSE 10000  // [ms] a server that refused is not asked again for this long
 
 #define FOLDER_SCAN_DELAY 2000 // [ms] a folder is read once nothing is written there for this long
+#define FOLDER_ABSENT_PERIOD 5000 // [ms] a folder that is not there is looked for this often
 
 #define SERVER_ZOOM 19     // deepest zoom of a tile server, where the user says none
 #define SERVER_ZOOM_MAX 22
@@ -130,6 +131,16 @@ TileLoader::TileLoader(Fact *parent)
     _scanTimer.setSingleShot(true);
     _scanTimer.setInterval(FOLDER_SCAN_DELAY);
     connect(&_scanTimer, &QTimer::timeout, this, &TileLoader::scanFolders);
+    // a folder that is not there tells nothing when it comes: looked for now and then
+    _absentTimer.setInterval(FOLDER_ABSENT_PERIOD);
+    connect(&_absentTimer, &QTimer::timeout, this, [this]() {
+        for (auto it = _folders.constBegin(); it != _folders.constEnd(); ++it) {
+            if (!_watcher.directories().contains(it.key()) && QFileInfo::exists(it.key())) {
+                scanFolders();
+                return;
+            }
+        }
+    });
     connect(&_watcher, &QFileSystemWatcher::directoryChanged, &_scanTimer, qOverload<>(&QTimer::start));
     connect(&_watcher, &QFileSystemWatcher::fileChanged, &_scanTimer, qOverload<>(&QTimer::start));
 
@@ -814,10 +825,23 @@ void TileLoader::syncFolders()
         emit mapsChanged();
     }
 
+    watchAbsent();
+
     // the names given now are kept with the paths
     const auto value = listValue(paths, _folderNames);
     if (value != f_pmtiles_folders->value().toString())
         f_pmtiles_folders->setValue(value);
+}
+
+void TileLoader::watchAbsent()
+{
+    bool absent = false;
+    for (auto it = _folders.constBegin(); it != _folders.constEnd() && !absent; ++it)
+        absent = !_watcher.directories().contains(it.key());
+    if (absent && !_absentTimer.isActive())
+        _absentTimer.start();
+    else if (!absent)
+        _absentTimer.stop();
 }
 
 void TileLoader::scanFolders()
@@ -838,13 +862,14 @@ bool TileLoader::scanFolder(const QString &path)
     auto &folder = *it;
 
     // A folder that was not there is watched once it is: a drive connected. One that is gone
-    // is watched no more
+    // is watched no more, and looked for until it is back
     const QDir dir(path);
     const bool watched = _watcher.directories().contains(path);
     if (dir.exists() && !watched)
         _watcher.addPath(path);
     else if (!dir.exists() && watched)
         _watcher.removePath(path);
+    watchAbsent();
 
     QFileInfoList list;
     if (dir.exists())
