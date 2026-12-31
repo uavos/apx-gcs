@@ -52,6 +52,7 @@ private:
     TelemetryReader::Values _values;
 
     QTimer timer;
+    QTimer seekTimer;
     quint64 playTime0;
     QElapsedTimer playTime;
     quint64 tNext;
@@ -69,6 +70,8 @@ private:
     MandalaFact *updateMandalaFact(size_t index, const QVariant &value);
     void message(QString msg, bool uplink, QString subsystem);
 
+    bool start();
+
 private slots:
     void updateActions();
     void updateStatus();
@@ -79,6 +82,7 @@ private slots:
     void reset();
 
     void next();
+    void seek();
 
     // file reader
     void rec_started();

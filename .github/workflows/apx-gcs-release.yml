@@ -147,6 +147,8 @@ jobs:
     needs: [build-linux, build-macos]
     runs-on: ubuntu-latest
     if: ${{ !startsWith(github.event.ref, 'refs/tags/test-') }}
+    permissions:
+      contents: write
     # if: "false"
     steps:
       - uses: actions/checkout@v4
@@ -174,7 +176,7 @@ jobs:
         id: create_release
         uses: actions/create-release@v1
         env:
-          GITHUB_TOKEN: ${{ secrets.CI_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: release-${{ steps.package.outputs.version }}
           release_name: APX Ground Control ${{ steps.package.outputs.version }}
@@ -185,7 +187,7 @@ jobs:
       - name: Publish release
         uses: actions/github-script@v7
         with:
-          github-token: ${{secrets.CI_PAT}}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const fs = require('fs').promises;
 

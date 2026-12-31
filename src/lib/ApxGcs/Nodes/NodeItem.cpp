@@ -28,6 +28,7 @@
 #include <App/AppGcs.h>
 #include <Fleet/Fleet.h>
 #include <Fleet/UnitWarnings.h>
+#include <QCollator>
 #include <QFontDatabase>
 
 NodeItem::NodeItem(Fact *parent, Nodes *nodes, PNode *protocol)
@@ -81,6 +82,53 @@ NodeItem::NodeItem(Fact *parent, Nodes *nodes, PNode *protocol)
 
     if (protocol && !_nodes->upgrading() && !_unit->isLocal())
         protocol->requestIdent();
+}
+
+bool NodeItem::lessThan(Fact *other) const
+{
+    auto node = qobject_cast<NodeItem *>(other);
+    if (!node)
+        return Fact::lessThan(other);
+
+    // node types in this order first, other types follow by name
+    static const QStringList types{
+        "nav",
+        "sim", // takes the place of nav
+        "ifc",
+        "gps",
+        "cas",
+        "com",
+        "fts",
+        "mppt",
+        "ghanta",
+    };
+    auto typeOrder = [](const NodeItem *n) {
+        if (n->_ident.isEmpty())
+            return types.size() + 1; // not identified yet
+        auto i = types.indexOf(n->title());
+        return i < 0 ? types.size() : i;
+    };
+    const auto o1 = typeOrder(this);
+    const auto o2 = typeOrder(node);
+    if (o1 != o2)
+        return o1 < o2;
+
+    int c = title().compare(node->title());
+    if (c != 0)
+        return c < 0;
+
+    // same type: by label, numbers compared by value (V2 before V10)
+    static const QCollator collator = []() {
+        QCollator v;
+        v.setNumericMode(true);
+        v.setCaseSensitivity(Qt::CaseInsensitive);
+        return v;
+    }();
+    c = collator.compare(label(), node->label());
+    if (c != 0)
+        return c < 0;
+
+    return uid() < node->uid();
 }
 
 void NodeItem::validateData()

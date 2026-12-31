@@ -85,6 +85,9 @@ private slots:
 
     void syncDone();
 
+    void registerNode(NodeItem *node);
+    void sortNodes();
+
 signals:
     void validChanged();
     void upgradingChanged();
