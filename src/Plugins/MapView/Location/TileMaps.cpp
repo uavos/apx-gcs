@@ -21,6 +21,10 @@
  */
 #include "TileMaps.h"
 
+#include <QHostAddress>
+#include <QUrl>
+#include <numeric>
+
 // Addresses and credits are each provider's own, as read for GCX (plugins/map/tiles):
 // - EOX: Sentinel-2 cloudless of 2016, CC BY 4.0, no key; the later years are CC BY-NC-SA
 // - Esri: its servers for applications, with a key of the user's. The public addresses that
@@ -252,4 +256,204 @@ int TileMaps::find(const QList<TileMap> &maps, const QString &provider, const QS
             return i;
     }
     return -1;
+}
+
+// address of a tile
+
+// what a name in braces stands for
+enum class Part {
+    None,
+    Zoom,
+    X,
+    Y,
+    YSouth,
+    Quad,
+    Server,
+    Bounds,
+};
+
+static Part part(const QString &name)
+{
+    const auto s = name.trimmed().toLower();
+    if (s == "z" || s == "zoom")
+        return Part::Zoom;
+    if (s == "x")
+        return Part::X;
+    if (s == "y")
+        return Part::Y;
+    if (s == "-y" || s == "invy" || s == "tms")
+        return Part::YSouth;
+    if (s == "q" || s == "quad" || s == "quadkey")
+        return Part::Quad;
+    if (s == "s" || s == "serverpart" || s.startsWith("switch:"))
+        return Part::Server;
+    if (s == "bbox" || s == "bbox-epsg-3857")
+        return Part::Bounds;
+    return Part::None;
+}
+
+static const QRegularExpression &braces()
+{
+    // {z}, {$z} and ${z}
+    static const QRegularExpression re(QStringLiteral("\\$?\\{\\$?([^{}$]+)\\}"));
+    return re;
+}
+
+// The servers of a part are those named in it, or a, b and c
+static QStringList servers(const QString &name)
+{
+    const auto colon = name.indexOf(':');
+    if (colon < 0)
+        return {"a", "b", "c"};
+    return name.mid(colon + 1).split(',', Qt::SkipEmptyParts);
+}
+
+QString TileMaps::addressOf(const QString &text)
+{
+    QString s = text.trimmed();
+    if (s.isEmpty())
+        return s;
+    // A path is no address yet: '#', '?' and '%' in the names of its folders are of the
+    // names, and are written as an address has them. The braces stay as they are
+    if (QDir::isAbsolutePath(s)) {
+        s = QString::fromLatin1(QUrl::fromLocalFile(QDir::fromNativeSeparators(s)).toEncoded());
+        s.replace(QStringLiteral("%24"), QStringLiteral("$")); // of ${z}
+    }
+    // braces of an address copied as a link
+    s.replace(QStringLiteral("%7B"), QStringLiteral("{"), Qt::CaseInsensitive);
+    s.replace(QStringLiteral("%7D"), QStringLiteral("}"), Qt::CaseInsensitive);
+    if (!s.contains("://"))
+        s.prepend("http://");
+    return s;
+}
+
+QString TileMaps::address(const QString &pattern, int zoom, quint32 x, quint32 y)
+{
+    QString out;
+    qsizetype pos = 0;
+    auto it = braces().globalMatch(pattern);
+    while (it.hasNext()) {
+        const auto match = it.next();
+        const auto name = match.captured(1).trimmed();
+        QString value;
+        switch (part(name)) {
+        case Part::None:
+            continue;
+        case Part::Zoom:
+            value = QString::number(zoom);
+            break;
+        case Part::X:
+            value = QString::number(x);
+            break;
+        case Part::Y:
+            value = QString::number(y);
+            break;
+        case Part::YSouth:
+            value = QString::number((quint32(1) << zoom) - 1 - y);
+            break;
+        case Part::Quad:
+            for (int i = zoom; i > 0; --i) {
+                const quint32 bit = quint32(1) << (i - 1);
+                value += QChar('0' + ((x & bit) ? 1 : 0) + ((y & bit) ? 2 : 0));
+            }
+            break;
+        case Part::Server: {
+            // the same server for a tile every time: what is kept by the address stays good
+            const auto list = servers(name);
+            if (!list.isEmpty())
+                value = list.at((x + y) % list.size()).trimmed();
+        } break;
+        case Part::Bounds: {
+            // west, south, east, north of the tile in Web Mercator
+            const double half = 20037508.342789244;
+            const double span = 2 * half / double(quint64(1) << zoom);
+            const double west = x * span - half;
+            const double north = half - y * span;
+            value = QString("%1,%2,%3,%4")
+                        .arg(west, 0, 'f', 6)
+                        .arg(north - span, 0, 'f', 6)
+                        .arg(west + span, 0, 'f', 6)
+                        .arg(north, 0, 'f', 6);
+        } break;
+        }
+        out += QStringView(pattern).mid(pos, match.capturedStart() - pos);
+        out += value;
+        pos = match.capturedEnd();
+    }
+    out += QStringView(pattern).mid(pos);
+    return out;
+}
+
+// An address of the pattern for every server it names: the tiles differ by the server they
+// are asked of, and what is true of an address must be true of each of them
+static QStringList samples(const QString &pattern)
+{
+    qsizetype count = 1;
+    auto it = braces().globalMatch(pattern);
+    while (it.hasNext()) {
+        const auto name = it.next().captured(1).trimmed();
+        if (part(name) != Part::Server)
+            continue;
+        const auto n = servers(name).size();
+        if (n > 0)
+            count = qMin<qsizetype>(std::lcm(count, n), 1024);
+    }
+    QStringList list;
+    for (qsizetype i = 0; i < count; ++i)
+        list.append(TileMaps::address(pattern, 12, quint32(i), 0));
+    return list;
+}
+
+QString TileMaps::addressError(const QString &pattern)
+{
+    if (pattern.trimmed().isEmpty())
+        return QObject::tr("address is not set");
+
+    // the tile is told by its zoom, column and row, by its quadkey or by its bounds
+    quint32 parts = 0;
+    const auto has = [&parts](Part v) { return (parts & (1u << int(v))) != 0; };
+    auto it = braces().globalMatch(pattern);
+    while (it.hasNext())
+        parts |= 1u << int(part(it.next().captured(1)));
+    const bool row = has(Part::Y) || has(Part::YSouth);
+    if (!(has(Part::Zoom) && has(Part::X) && row) && !has(Part::Quad) && !has(Part::Bounds))
+        return QObject::tr("address has no {z}, {x} and {y} of a tile");
+
+    // as a tile is asked: braces are no part of an address
+    static const QStringList schemes{"http", "https", "file"};
+    for (const auto &sample : samples(pattern)) {
+        const QUrl url(sample);
+        if (!url.isValid() || !schemes.contains(url.scheme()) || (url.host().isEmpty() && !url.isLocalFile()))
+            return QObject::tr("address is not of a tile server");
+    }
+    return {};
+}
+
+bool TileMaps::addressLocal(const QString &pattern)
+{
+    // of this computer whatever server of the pattern a tile is asked of
+    for (const auto &sample : samples(pattern)) {
+        const QUrl url(sample);
+        if (url.isLocalFile())
+            continue;
+        const auto host = url.host().toLower();
+        if (host == "localhost")
+            continue;
+        const QHostAddress address(host);
+        if (address.isNull() || !address.isLoopback())
+            return false;
+    }
+    return true;
+}
+
+QString TileMaps::name(const QString &text)
+{
+    QString s = text.trimmed().toLower();
+    static const QRegularExpression other("[^a-z0-9]+");
+    s.replace(other, "-");
+    while (s.startsWith('-'))
+        s.remove(0, 1);
+    while (s.endsWith('-'))
+        s.chop(1);
+    return s;
 }

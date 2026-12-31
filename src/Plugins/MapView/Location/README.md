@@ -89,3 +89,59 @@ are not kept anywhere else. `Remove` in the entry of a file takes the map away, 
 
 Files of raster tiles are read (PNG, JPEG; WebP and AVIF where the system reads them);
 vector tiles are not drawn. Past the deepest zoom of a file the map shows it enlarged.
+
+`Add folder` picks a folder of PMTiles files and shows them all as one map, as if they were
+one file: the folder is listed in `Tiles provider` under its name, with the map type `map`.
+A tile is taken of the first file that has it, by the names of the files, so where files
+overlap the first by name is seen. The map is as deep as the deepest of the files; where only
+a file of less zoom covers a place, it is shown enlarged there.
+
+A file put to the folder later is added to the map, one taken from there is taken from the
+map, and a file written over is read again, all with no restart. The entry of the folder lists
+its files with what each one is, or why it is no map; `Remove` there takes the map away, the
+folder and its files stay.
+
+## Tile servers
+
+`Tile servers` of the map view settings adds maps of any tile server by its address: of a
+server of your own, of one in the local network, of a folder of tiles on disk. `Add server`
+asks for:
+
+| Field           | What it is                                                              |
+| --------------- | ----------------------------------------------------------------------- |
+| `Name`          | name of the map in `Tiles provider`, its map type is `map`              |
+| `Address`       | address of a tile, with the tile in braces                              |
+| `Names address` | address of the tiles drawn over the map: names and roads; may be empty  |
+| `Max zoom`      | deepest zoom the server has, the map is shown enlarged past it          |
+| `Credit`        | credit of the map, shown on it                                          |
+
+What may be in braces in an address:
+
+| In braces                | Stands for                                         |
+| ------------------------ | -------------------------------------------------- |
+| `{z}` `{x}` `{y}`        | zoom, column and row of the tile                   |
+| `{-y}`                   | row counted from the south (TMS)                   |
+| `{q}`                    | quadkey of the tile                                |
+| `{s}`                    | `a`, `b` or `c`                                    |
+| `{switch:a,b,c}`         | one of those listed                                |
+| `{bbox-epsg-3857}`       | bounds of the tile in metres, for a WMS server     |
+
+`{$z}` and `${z}` are read as `{z}`, and so the other names. For example:
+
+- `https://tile.example.com/{z}/{x}/{y}.png`
+- `http://localhost:8080/styles/basic/{z}/{x}/{y}.jpg`
+- `/home/user/tiles/{z}/{x}/{y}.png`: tiles in a folder on disk
+- `http://localhost:8080/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=map&SRS=EPSG:3857&FORMAT=image/png&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}`
+
+An address with no `http://` in front is asked by http, a path is a folder on disk. Tiles are
+images (PNG, JPEG; WebP and AVIF where the system reads them). The address, the zoom and the
+credit of a server are edited in its entry and taken at once; `Remove` there takes the map away.
+
+The tiles of a server are kept on disk as those of the other maps, apart for every address:
+those of an address edited or removed are deleted. Tiles in a folder on disk and those of a
+server on this computer (`localhost`) are not kept once more, and are asked in `Offline mode`
+too.
+
+The terms of a server are yours to keep: check that they allow your use before you add it, and
+give the credit they ask for. An address is kept with the application preferences as it is
+written, a key in it too.

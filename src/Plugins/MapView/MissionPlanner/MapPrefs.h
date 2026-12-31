@@ -30,9 +30,10 @@ class MapPrefs : public Fact
 public:
     explicit MapPrefs(Fact *parent = nullptr);
 
-    // offline mode and the maps in files are of the tiles loader, shown here
+    // offline mode, the maps in files and the tile servers are of the tiles loader, shown here
     Fact *f_offline;
     Fact *f_pmtiles;
+    Fact *f_servers;
 
     Fact *f_provider;
     Fact *f_type;
