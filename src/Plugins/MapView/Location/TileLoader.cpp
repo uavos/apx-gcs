@@ -29,6 +29,7 @@
 #include <QImage>
 #include <QImageReader>
 #include <QPainter>
+#include <QUuid>
 #include <QtConcurrent>
 
 #define TILE_DOWNLOAD_TIMEOUT 15000 // [ms] transfer timeout for a tile request
@@ -88,6 +89,9 @@ TileLoader::TileLoader(Fact *parent)
 
     // tiles kept on disk are held to the limit, each provider apart
     QTimer::singleShot(CACHE_TRIM_STARTUP, this, &TileLoader::trimCaches);
+    // tiles that were to be removed when the application was closed
+    if (QFileInfo::exists(removedPath()))
+        (void) QtConcurrent::run([path = removedPath()]() { QDir(path).removeRecursively(); });
 
     // maps in files
     f_pmtiles = new Fact(this,
@@ -1251,14 +1255,21 @@ void TileLoader::addServer()
 void TileLoader::removeKept(const QString &path)
 {
     // of a server of the user only: maps/<provider>/<folder of the address>
-    if (!path.startsWith(cachePath() + '/'))
+    if (!path.startsWith(cachePath() + '/') || !QFileInfo::exists(path))
         return;
+    // Taken out of the way first: the same address may be set again before its tiles of
+    // before are all removed, and the tiles kept from then on are in a folder of their own.
+    // Where it can not be moved it stays: the tiles in it are of this address
+    const QDir bin(removedPath());
+    if (!bin.mkpath("."))
+        return;
+    const auto gone = bin.absoluteFilePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    if (!QDir().rename(path, gone))
+        return;
+    // the folder of the provider too, when nothing else is in it
+    QDir().rmdir(QFileInfo(path).absolutePath());
     // in a worker, there may be many
-    (void) QtConcurrent::run([path]() {
-        QDir(path).removeRecursively();
-        // the folder of the provider too, when nothing else is in it
-        QDir().rmdir(QFileInfo(path).absolutePath());
-    });
+    (void) QtConcurrent::run([gone]() { QDir(gone).removeRecursively(); });
 }
 
 // tiles kept on disk

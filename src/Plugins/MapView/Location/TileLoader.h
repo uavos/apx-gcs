@@ -113,6 +113,8 @@ public:
             .toUpper();
     }
     static auto cachePath() { return AppDirs::storage().absoluteFilePath("maps"); }
+    // tiles to be removed are moved here first; no provider has a name with a dot
+    static auto removedPath() { return cachePath() + "/.removed"; }
 
 protected:
     void updateStatus();
