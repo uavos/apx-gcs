@@ -23,6 +23,7 @@
 
 #include <QHostAddress>
 #include <QUrl>
+#include <numeric>
 
 // Addresses and credits are each provider's own, as read for GCX (plugins/map/tiles):
 // - EOX: Sentinel-2 cloudless of 2016, CC BY 4.0, no key; the later years are CC BY-NC-SA
@@ -298,6 +299,15 @@ static const QRegularExpression &braces()
     return re;
 }
 
+// The servers of a part are those named in it, or a, b and c
+static QStringList servers(const QString &name)
+{
+    const auto colon = name.indexOf(':');
+    if (colon < 0)
+        return {"a", "b", "c"};
+    return name.mid(colon + 1).split(',', Qt::SkipEmptyParts);
+}
+
 QString TileMaps::addressOf(const QString &text)
 {
     QString s = text.trimmed();
@@ -349,12 +359,9 @@ QString TileMaps::address(const QString &pattern, int zoom, quint32 x, quint32 y
             break;
         case Part::Server: {
             // the same server for a tile every time: what is kept by the address stays good
-            QStringList servers{"a", "b", "c"};
-            const auto colon = name.indexOf(':');
-            if (colon >= 0)
-                servers = name.mid(colon + 1).split(',', Qt::SkipEmptyParts);
-            if (!servers.isEmpty())
-                value = servers.at((x + y) % servers.size()).trimmed();
+            const auto list = servers(name);
+            if (!list.isEmpty())
+                value = list.at((x + y) % list.size()).trimmed();
         } break;
         case Part::Bounds: {
             // west, south, east, north of the tile in Web Mercator
@@ -377,6 +384,26 @@ QString TileMaps::address(const QString &pattern, int zoom, quint32 x, quint32 y
     return out;
 }
 
+// An address of the pattern for every server it names: the tiles differ by the server they
+// are asked of, and what is true of an address must be true of each of them
+static QStringList samples(const QString &pattern)
+{
+    qsizetype count = 1;
+    auto it = braces().globalMatch(pattern);
+    while (it.hasNext()) {
+        const auto name = it.next().captured(1).trimmed();
+        if (part(name) != Part::Server)
+            continue;
+        const auto n = servers(name).size();
+        if (n > 0)
+            count = qMin<qsizetype>(std::lcm(count, n), 1024);
+    }
+    QStringList list;
+    for (qsizetype i = 0; i < count; ++i)
+        list.append(TileMaps::address(pattern, 12, quint32(i), 0));
+    return list;
+}
+
 QString TileMaps::addressError(const QString &pattern)
 {
     if (pattern.trimmed().isEmpty())
@@ -393,23 +420,30 @@ QString TileMaps::addressError(const QString &pattern)
         return QObject::tr("address has no {z}, {x} and {y} of a tile");
 
     // as a tile is asked: braces are no part of an address
-    const QUrl url(address(pattern, 1, 0, 0));
     static const QStringList schemes{"http", "https", "file"};
-    if (!url.isValid() || !schemes.contains(url.scheme()) || (url.host().isEmpty() && !url.isLocalFile()))
-        return QObject::tr("address is not of a tile server");
+    for (const auto &sample : samples(pattern)) {
+        const QUrl url(sample);
+        if (!url.isValid() || !schemes.contains(url.scheme()) || (url.host().isEmpty() && !url.isLocalFile()))
+            return QObject::tr("address is not of a tile server");
+    }
     return {};
 }
 
 bool TileMaps::addressLocal(const QString &pattern)
 {
-    const QUrl url(address(pattern, 1, 0, 0));
-    if (url.isLocalFile())
-        return true;
-    const auto host = url.host().toLower();
-    if (host == "localhost")
-        return true;
-    const QHostAddress address(host);
-    return !address.isNull() && address.isLoopback();
+    // of this computer whatever server of the pattern a tile is asked of
+    for (const auto &sample : samples(pattern)) {
+        const QUrl url(sample);
+        if (url.isLocalFile())
+            continue;
+        const auto host = url.host().toLower();
+        if (host == "localhost")
+            continue;
+        const QHostAddress address(host);
+        if (address.isNull() || !address.isLoopback())
+            return false;
+    }
+    return true;
 }
 
 QString TileMaps::name(const QString &text)
