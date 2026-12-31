@@ -794,8 +794,6 @@ void TileLoader::syncFolders()
         _folders.insert(path, folder);
 
         // one not there now stays in the settings, a drive not connected: listed, to be removed
-        if (QFileInfo::exists(path))
-            _watcher.addPath(path);
         if (scanFolder(path)) {
             apxMsg() << tr("Map provider added").append(':') << folder.provider;
             emit mapsChanged();
@@ -826,12 +824,8 @@ void TileLoader::scanFolders()
 {
     bool changed = false;
     const auto paths = _folders.keys();
-    for (const auto &path : paths) {
-        // a folder that was not there is watched once it is: a drive connected
-        if (QFileInfo::exists(path) && !_watcher.directories().contains(path))
-            _watcher.addPath(path);
+    for (const auto &path : paths)
         changed |= scanFolder(path);
-    }
     if (changed)
         emit mapsChanged();
 }
@@ -843,7 +837,15 @@ bool TileLoader::scanFolder(const QString &path)
         return false;
     auto &folder = *it;
 
+    // A folder that was not there is watched once it is: a drive connected. One that is gone
+    // is watched no more
     const QDir dir(path);
+    const bool watched = _watcher.directories().contains(path);
+    if (dir.exists() && !watched)
+        _watcher.addPath(path);
+    else if (!dir.exists() && watched)
+        _watcher.removePath(path);
+
     QFileInfoList list;
     if (dir.exists())
         list = dir.entryInfoList({"*.pmtiles"}, QDir::Files | QDir::Readable, QDir::Name | QDir::IgnoreCase);
