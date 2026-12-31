@@ -944,7 +944,8 @@ bool TileLoader::scanFolder(const QString &path)
         }
         folder.fact->setValue(dir.exists() ? QString::number(archives.size()) : tr("not found"));
     }
-    if (!maps)
+    // the same files, and no map of them yet: there was no place for it, there may be now
+    if (!maps && (folder.map >= 0 || archives.isEmpty()))
         return false;
 
     if (archives.isEmpty()) {
