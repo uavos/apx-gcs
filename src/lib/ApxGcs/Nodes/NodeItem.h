@@ -69,6 +69,7 @@ public:
     //Fact override
     QJsonValue toJson() override;
     void fromJson(const QJsonValue &jsv) override;
+    bool lessThan(Fact *other) const override; // list order: by type, then label
 
     void updateAlive(bool alive);
 
