@@ -103,6 +103,9 @@ AppPlugin {
         property int mode: 0      // 0 rows, 1 columns, 2 matrix
         property int columns: 2   // matrix
         property int size: 2      // size of the numbers, 0..sizeMax
+        // The place of the window, once it was put somewhere. It may be negative:
+        // a monitor to the left of the main one or above it
+        property bool placed: false
         property int x: -1
         property int y: -1
         property int width: 360
@@ -110,6 +113,18 @@ AppPlugin {
     }
 
     readonly property int sizeMax: 12
+
+    // the place kept is on a monitor that is there now
+    function onScreen(x, y)
+    {
+        var screens = Qt.application.screens
+        for (var i = 0; i < screens.length; ++i) {
+            var s = screens[i]
+            if (x >= s.virtualX && x < s.virtualX + s.width && y >= s.virtualY && y < s.virtualY + s.height)
+                return true
+        }
+        return false
+    }
 
     // a window left open is opened again with the ground station
     Connections {
@@ -152,7 +167,8 @@ AppPlugin {
                     readonly property real gap: Style.spacing
 
                     Component.onCompleted: {
-                        if (prefs.x >= 0 && prefs.y >= 0) {
+                        // a place kept by the versions before is never negative
+                        if ((prefs.placed || (prefs.x >= 0 && prefs.y >= 0)) && plugin.onScreen(prefs.x, prefs.y)) {
                             x = prefs.x
                             y = prefs.y
                         }
@@ -171,6 +187,7 @@ AppPlugin {
                         onTriggered: {
                             if (win.visibility !== Window.Windowed)
                                 return
+                            prefs.placed = true
                             prefs.x = win.x
                             prefs.y = win.y
                             prefs.width = win.width
