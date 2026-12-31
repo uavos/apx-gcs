@@ -303,13 +303,15 @@ QString TileMaps::addressOf(const QString &text)
     QString s = text.trimmed();
     if (s.isEmpty())
         return s;
+    // A path is no address yet: '#', '?' and '%' in the names of its folders are of the
+    // names, and are written as an address has them. The braces stay as they are
+    if (QDir::isAbsolutePath(s)) {
+        s = QString::fromLatin1(QUrl::fromLocalFile(QDir::fromNativeSeparators(s)).toEncoded());
+        s.replace(QStringLiteral("%24"), QStringLiteral("$")); // of ${z}
+    }
     // braces of an address copied as a link
     s.replace(QStringLiteral("%7B"), QStringLiteral("{"), Qt::CaseInsensitive);
     s.replace(QStringLiteral("%7D"), QStringLiteral("}"), Qt::CaseInsensitive);
-    if (QDir::isAbsolutePath(s)) {
-        s = QDir::fromNativeSeparators(s);
-        return QStringLiteral("file://") + (s.startsWith('/') ? "" : "/") + s;
-    }
     if (!s.contains("://"))
         s.prepend("http://");
     return s;
