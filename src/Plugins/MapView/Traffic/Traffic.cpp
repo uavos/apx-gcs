@@ -965,6 +965,7 @@ void Traffic::onAdsbReply()
         emit unitStateChanged();
     _aircraft->update(list);
     dropGone();
+    updateTracks(list);
     _adsbStatus.clear();
     updateStatus();
     emit trafficUpdated();
@@ -974,16 +975,22 @@ void Traffic::setSelected(const QString &hex)
 {
     if (_selected == hex)
         return;
+    const auto shown = trackHex();
     _selected = hex;
     emit selectedChanged();
+    if (shown != trackHex())
+        emit trackChanged();
 }
 
 void Traffic::setHighlighted(const QString &hex)
 {
     if (_highlighted == hex)
         return;
+    const auto shown = trackHex();
     _highlighted = hex;
     emit highlightedChanged();
+    if (shown != trackHex())
+        emit trackChanged();
 }
 
 void Traffic::dropGone()
@@ -992,6 +999,64 @@ void Traffic::dropGone()
         setSelected({});
     if (!_highlighted.isEmpty() && !_aircraft->contains(_highlighted))
         setHighlighted({});
+    // the paths go with their aircraft
+    if (_tracks.size() > _aircraft->rowCount())
+        _tracks.removeIf([this](const std::pair<const QString &, Track &> &t) { return !_aircraft->contains(t.first); });
+}
+
+static constexpr int track_points_max = 256;
+
+void Traffic::updateTracks(const QList<Aircraft> &list)
+{
+    for (const auto &a : list) {
+        if (!a.coordinate.isValid() || a.hex.isEmpty())
+            continue;
+        auto &t = _tracks[a.hex];
+        const TrackPoint p{qint32(qRound(a.coordinate.latitude() * 1e7)),
+                           qint32(qRound(a.coordinate.longitude() * 1e7)),
+                           float(a.onGround ? qQNaN() : a.altM())};
+        if (!t.points.isEmpty()) {
+            // flat distance, good enough for a step
+            const auto &l = t.points.constLast();
+            const double m = 1e-7 * 111320.0;
+            const double dy = (p.lat - l.lat) * m;
+            const double dx = (p.lon - l.lon) * m * qCos(qDegreesToRadians(p.lat * 1e-7));
+            if (dx * dx + dy * dy < double(t.step) * t.step)
+                continue;
+        }
+        t.points.append(p);
+        if (t.points.size() > track_points_max) {
+            // every second point is left, the last one among them
+            int n = 0;
+            for (int i = 1; i < t.points.size(); i += 2)
+                t.points[n++] = t.points.at(i);
+            t.points.resize(n);
+            t.step *= 2;
+        }
+    }
+    // the chosen aircraft moved with the reply
+    if (!trackHex().isEmpty())
+        emit trackChanged();
+}
+
+QVariantList Traffic::track() const
+{
+    QVariantList path;
+    const auto hex = trackHex();
+    const auto it = _tracks.constFind(hex);
+    if (hex.isEmpty() || it == _tracks.constEnd())
+        return path;
+    path.reserve(it->points.size() + 1);
+    for (const auto &p : it->points)
+        path.append(QVariant::fromValue(QGeoCoordinate(p.lat * 1e-7, p.lon * 1e-7, p.alt)));
+    // up to the aircraft
+    if (auto a = _aircraft->get(hex); a && a->coordinate.isValid()) {
+        QGeoCoordinate c(a->coordinate.latitude(), a->coordinate.longitude(),
+                         a->onGround ? qQNaN() : a->altM());
+        if (path.isEmpty() || path.constLast().value<QGeoCoordinate>().distanceTo(c) > 1)
+            path.append(QVariant::fromValue(c));
+    }
+    return path;
 }
 
 static QList<Airspace> loadAirspaces(const QString &path, const QByteArray &data);

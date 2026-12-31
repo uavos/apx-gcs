@@ -47,6 +47,9 @@ class Traffic : public Fact
     // hex of the aircraft highlighted by a click in the list or on the radar (a white frame
     // on the map, the radar and the list, no info panel), empty is none
     Q_PROPERTY(QString highlighted READ highlighted WRITE setHighlighted NOTIFY highlightedChanged)
+    // the path of the chosen aircraft (the selected one, or else the highlighted) since it
+    // was first seen: a list of QGeoCoordinate with altitudes [m], up to the place it is at
+    Q_PROPERTY(QVariantList track READ track NOTIFY trackChanged)
     // the unit state the alerts were computed with (updated with every reply):
     // the origin is the unit (not the map center), its altitude in m (NaN when unknown)
     // and the altitude kind: "PA" pressure altitude from sns.baro.mbar, "HMSL" from GNSS, "" none
@@ -87,6 +90,7 @@ public:
     void setSelected(const QString &hex);
     QString highlighted() const { return _highlighted; }
     void setHighlighted(const QString &hex);
+    QVariantList track() const;
     bool unitOrigin() const { return _unit.valid; }
     bool unitInAir() const { return _unit.inAir; }
     double unitAltM() const { return _unit.altM; }
@@ -157,6 +161,24 @@ private:
     QString _highlighted;
     void dropGone(); // clear the selection and the highlight of an aircraft that is gone
 
+    // The paths of all aircraft in range, kept while they are there, so that the whole
+    // path is known when one is chosen. Cheap: a point is 12 bytes and is added when the
+    // aircraft moved by the step; a full path is thinned to every second point and its
+    // step doubled, so a path is never over track_points_max points, however long
+    struct TrackPoint
+    {
+        qint32 lat, lon; // 1e-7 deg
+        float alt;       // m, NaN when unknown
+    };
+    struct Track
+    {
+        QList<TrackPoint> points;
+        float step{50}; // m
+    };
+    QHash<QString, Track> _tracks;
+    void updateTracks(const QList<Aircraft> &list);
+    QString trackHex() const { return _selected.isEmpty() ? _highlighted : _selected; }
+
     // the unit position, altitude and velocity the alerts are relative to
     struct UnitState
     {
@@ -207,6 +229,7 @@ signals:
     void offlineChanged();
     void selectedChanged();
     void highlightedChanged();
+    void trackChanged();
     void unitStateChanged();
     void paramsChanged(); // alertness, radius
     void useChanged();    // the "use" item was switched (the panel comes to front)

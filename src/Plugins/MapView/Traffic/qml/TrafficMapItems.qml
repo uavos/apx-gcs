@@ -46,6 +46,17 @@ MapItemGroup {
         }
     }
 
+    // the path of the chosen aircraft: one line, whatever the number of aircraft
+    MapPolyline {
+        id: trackLine
+        path: traffic.track
+        visible: path.length > 1
+        line.color: "#00FFFF"
+        line.width: 2
+        opacity: 0.8
+        z: 49
+    }
+
     // aircraft (ADS-B)
     MapItemView {
         id: aircraftView
@@ -59,8 +70,22 @@ MapItemGroup {
         traffic.setMapCenter(map.center)
     }
 
+    function deselect()
+    {
+        traffic.selected = ""
+        traffic.highlighted = ""
+    }
     Connections {
         target: map
         function onCenterChanged(){ traffic.setMapCenter(map.center) }
+        // A click on the map anywhere else drops the choice, as it does for the items
+        // of the mission (map.selectedObject); one choice on the map at a time
+        function onClicked(){ deselect() }
+        function onMenuRequested(){ deselect() }
+        function onSelectedObjectChanged(){ if(map.selectedObject) deselect() }
+    }
+    Connections {
+        target: traffic
+        function onSelectedChanged(){ if(traffic.selected && map.selectedObject) map.selectedObject = null }
     }
 }

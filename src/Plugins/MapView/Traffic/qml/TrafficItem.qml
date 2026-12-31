@@ -77,6 +77,9 @@ MapQuickItem {
             id: hoverHandler
         }
         TapHandler {
+            // the click is taken: it is not a click on the map under the icon, that
+            // drops the choice (see TrafficMapItems.qml)
+            gesturePolicy: TapHandler.ReleaseWithinBounds
             // pin (and highlight everywhere), click again: unpin and drop the highlight
             onTapped: {
                 var hex = (pinned || !model.hex) ? "" : model.hex
@@ -99,6 +102,7 @@ MapQuickItem {
 
             // a click on the pinned panel unpins it
             TapHandler {
+                gesturePolicy: TapHandler.ReleaseWithinBounds
                 onTapped: {
                     traffic.selected = ""
                     traffic.highlighted = ""

@@ -48,6 +48,28 @@ Item {
     }
     onShownChanged: if(shown) traffic.setMapCenter(view.center)
 
+    // the path of the chosen aircraft: a line of the scene, drawn by the 3D map itself
+    readonly property var trackPath: traffic.active ? traffic.track : []
+    function putTrack(){ if(map3d) map3d.setLine("traffic.track", trackPath, "#00FFFF", 2) }
+    onTrackPathChanged: putTrack()
+    onMap3dChanged: putTrack()
+    Component.onCompleted: putTrack()
+
+    // a click anywhere else (the ground, the sky, a mark of the mission) drops the choice
+    Connections {
+        target: layer3d.view
+        function onClicked()
+        {
+            layer3d.traffic.selected = ""
+            layer3d.traffic.highlighted = ""
+        }
+        function onMenuRequested()
+        {
+            layer3d.traffic.selected = ""
+            layer3d.traffic.highlighted = ""
+        }
+    }
+
     // the terrain under an aircraft is loaded after the aircraft comes: asked again now and then
     property int tick: 0
     Timer {
