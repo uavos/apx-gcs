@@ -53,7 +53,9 @@ struct TerrainTile
     float hmin{};
     float hmax{};
     bool picture{}; // drawn with a picture of the map, not as a grey ground
+    int pictureUp{}; // zooms above the picture is of: a part of it, enlarged; 0 is its own
     bool flat{};    // drawn without heights: they were not given
+    int elevZoom{-1}; // zoom of the heights drawn, -1 when there are none
     bool blank{};   // a picture or the heights were not given: asked again later
     qint64 retry{}; // [ms] since epoch, not before
     qint64 pause{}; // [ms] waited before that, longer every time nothing more is given
@@ -64,6 +66,7 @@ struct TerrainTile
     bool imageDone{};
     bool imageFailed{};
     bool imageNone{}; // not asked: the map has no pictures of this zoom
+    int imageUp{};    // zooms above the picture given is of
     bool elevDone{};
     bool elevFailed{};
     QByteArray image;
@@ -97,11 +100,14 @@ public:
     static QByteArray indices(); // quint16, the same for every tile
 
     static constexpr int MaxZoom = 19;
+    // zooms above a tile its picture may be taken of, when it has none of its own
+    static constexpr int PictureUpMax = 6;
 
     void setLoader(QObject *loader);
     QObject *loader() const { return m_loader; }
     void setCachePath(const QString &path);
     void setOffline(bool v) { m_offline = v; }
+    bool offline() const { return m_offline; }
     void setRelief(bool v);
     bool relief() const { return m_relief; }
     // the least zoom the map has pictures of
@@ -167,8 +173,10 @@ private:
     {
         quint64 key;
         qint64 time;
+        int up; // zooms above the tile the picture asked is of
     };
-    QHash<quint64, Waiting> m_imageWait;
+    QMultiHash<quint64, Waiting> m_imageWait;
+    void askImage(const map3d::TilePtr &tile, int up);
     QTimer m_waitTimer;
 
     // heights
@@ -187,6 +195,7 @@ private:
     void elevLoaded(const map3d::TileId &eid, map3d::ElevPtr elev);
 
     void startLoad(const map3d::TilePtr &tile);
+    void wantElev(const map3d::TilePtr &tile, map3d::TileId eid);
     void imageDone(quint64 uid, const QByteArray &data, bool failed);
     void advance(const map3d::TilePtr &tile);
     void drop(const map3d::TilePtr &tile);

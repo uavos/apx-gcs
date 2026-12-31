@@ -1335,7 +1335,9 @@ void Map3DView::prepare()
         n.size = s;
         n.split = false;
         // zooms the map does not start at yet are not counted: its pictures are closer
-        n.bare = (n.tile->ready && n.tile->picture) || id.z < m_terrain->minZoom() ? 0 : bare + 1;
+        // (a picture taken of a tile above is not one of its own)
+        const bool own = n.tile->ready && n.tile->picture && n.tile->pictureUp == 0;
+        n.bare = own || id.z < m_terrain->minZoom() ? 0 : bare + 1;
         std::fill(std::begin(n.child), std::end(n.child), -1);
         const double dist = qMax(boxDistance(eye, lo, hi), nearPlane);
         const double texel = (s / 256) / (dist * pxAngle);
@@ -1355,21 +1357,49 @@ void Map3DView::prepare()
         *hmax = qMin(HeightMax, n.tile->hmax + pad);
     };
 
+    // The few tiles that have all that is seen. Moved away, the view takes coarser ones
+    // to start from, and those may not be loaded yet: nothing of the ground would be
+    // drawn until they are. The closer ones, that were drawn till now, are started from
+    // meanwhile; the coarser are asked by having been looked at
     QList<int> roots;
     {
         const int z0 = qBound(0,
                               (int) std::floor(std::log2(WorldSize * k / (2 * farPlane))),
                               (int) Map3DTerrain::MaxZoom);
         const double ex0 = m_tx + eye.x() / k, ey0 = m_ty + eye.y() / k;
-        const TileId a = TileId::at(z0, ex0 - farPlane / k, ey0 + farPlane / k);
-        const TileId b = TileId::at(z0, ex0 + farPlane / k, ey0 - farPlane / k);
-        for (int y = a.y; y <= b.y; ++y) {
-            for (int x = a.x; x <= b.x; ++x) {
-                const int i = add(TileId(z0, x, y), HeightMin, HeightMax, 0);
-                if (i >= 0)
+        // the part of them that is loaded, of a zoom
+        auto start = [&](int z) {
+            nodes.clear();
+            roots.clear();
+            queue = {};
+            int ready = 0;
+            const TileId a = TileId::at(z, ex0 - farPlane / k, ey0 + farPlane / k);
+            const TileId b = TileId::at(z, ex0 + farPlane / k, ey0 - farPlane / k);
+            for (int y = a.y; y <= b.y; ++y) {
+                for (int x = a.x; x <= b.x; ++x) {
+                    const int i = add(TileId(z, x, y), HeightMin, HeightMax, 0);
+                    if (i < 0)
+                        continue;
                     roots.append(i);
+                    ready += nodes.at(i).tile->ready;
+                }
+            }
+            return roots.isEmpty() ? 1.0 : (double) ready / roots.size();
+        };
+        // the coarsest zoom that is all there, or else the one that has the most
+        int best = z0;
+        double most = -1;
+        int last = z0;
+        for (int z = z0; z <= qMin(z0 + 3, (int) Map3DTerrain::MaxZoom) && most < 1; ++z) {
+            const double part = start(z);
+            last = z;
+            if (part > most) {
+                most = part;
+                best = z;
             }
         }
+        if (best != last)
+            start(best);
     }
     int leaves = roots.size();
     while (!queue.empty()) {
@@ -1381,8 +1411,10 @@ void Map3DView::prepare()
         const TilePtr tile = nodes.at(i).tile;
         if (!tile->ready || tile->id.z >= Map3DTerrain::MaxZoom)
             continue;
-        // where the map gives no pictures a few zooms down, it has none closer
-        if (nodes.at(i).bare > 3)
+        // Where the map gives no pictures a few zooms down, it has none closer. Offline
+        // it may: the pictures kept on disk are of the zooms that were looked at, and the
+        // close ones are found past as many zooms as a picture is enlarged over
+        if (nodes.at(i).bare > (m_terrain->offline() ? Map3DTerrain::PictureUpMax : 3))
             continue;
         if (leaves + 3 > MaxLeaves)
             break;
@@ -1399,27 +1431,32 @@ void Map3DView::prepare()
     }
 
     m_frame.tiles.clear();
+    // A tile that is split is drawn by its parts. A part that is not there yet, or has no
+    // picture or no heights while the tile has them, is not waited for by the others: the
+    // tile itself is drawn in its place, that quarter of it alone. A tile that comes into
+    // the view as it is turned or moved closer takes a frame or more to load, and with
+    // the tile drawn whole in place of all its parts the ground around it went coarse
+    // for those frames, and back
     std::function<void(int)> draw = [&](int i) {
         const Node &n = nodes.at(i);
-        if (n.split) {
-            // a picture is not given up for a closer look without one
-            bool parts = true, pictures = true;
-            for (int c : n.child) {
-                if (c < 0)
-                    continue;
-                parts &= nodes.at(c).tile->ready;
-                pictures &= nodes.at(c).tile->picture;
-            }
-            if (parts && (pictures || !n.tile->picture)) {
-                for (int c : n.child) {
-                    if (c >= 0)
-                        draw(c);
-                }
-                return;
-            }
+        if (!n.split) {
+            if (n.tile->ready)
+                m_frame.tiles.append({n.tile, n.x, n.y, n.size, 0xF});
+            return;
         }
-        if (n.tile->ready)
-            m_frame.tiles.append({n.tile, n.x, n.y, n.size});
+        quint8 own = 0;
+        for (int q = 0; q < 4; ++q) {
+            const int c = n.child[q];
+            if (c < 0)
+                continue; // not seen
+            const auto &part = nodes.at(c).tile;
+            if (part->ready && (part->picture || !n.tile->picture) && (!part->flat || n.tile->flat))
+                draw(c);
+            else
+                own |= 1 << q;
+        }
+        if (own)
+            m_frame.tiles.append({n.tile, n.x, n.y, n.size, own});
     };
     for (int i : std::as_const(roots))
         draw(i);

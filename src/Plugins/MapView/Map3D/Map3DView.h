@@ -51,6 +51,7 @@ struct Map3DFrame
         map3d::TilePtr tile;
         float x, y; // north-west corner in the scene
         float size;
+        quint8 parts; // quarters of it drawn, a bit each: north-west, north-east, south-west, south-east
     };
     QList<Tile> tiles;
 

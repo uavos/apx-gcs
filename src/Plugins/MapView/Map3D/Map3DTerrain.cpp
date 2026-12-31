@@ -44,6 +44,7 @@ constexpr int MaxElevTiles = 160;  // heights kept, 256 kB each
 constexpr qint64 RetryPause = 30000;   // [ms] before what failed is asked again
 constexpr qint64 RetryPauseMax = 480000; // [ms] at most, when it is given again and again
 constexpr qint64 WaitTimeout = 30000;  // [ms] the loader is waited for a picture
+constexpr int ImageUpMax = Map3DTerrain::PictureUpMax;
 
 ElevPtr decodeElev(const QByteArray &data, const TileId &id)
 {
@@ -91,7 +92,7 @@ struct Built
 };
 
 // the picture and the grid of a tile, in a worker thread
-Built build(const TileId &id, const QByteArray &image, const ElevPtr &elev)
+Built build(const TileId &id, const QByteArray &image, int imageUp, const ElevPtr &elev)
 {
     Built r;
 
@@ -103,7 +104,38 @@ Built build(const TileId &id, const QByteArray &image, const ElevPtr &elev)
         img = QImage(1, 1, QImage::Format_RGBA8888);
         img.fill(QColor(0x4a, 0x50, 0x56));
     } else {
-        const int side = img.width() > 256 ? 512 : 256;
+        // Of a tile above: the part of it the tile is, enlarged. Every pixel is taken
+        // between the pixels of that picture around its place there, the ones past the
+        // part too: the tiles beside take theirs the same way, and no seam is left
+        if (imageUp > 0) {
+            img = img.convertToFormat(QImage::Format_RGBA8888);
+            const int n = 1 << imageUp;
+            const int out = imageUp <= 2 ? 256 : imageUp <= 4 ? 128 : 64;
+            const int w = img.width(), h = img.height();
+            const double x0 = (double) (id.x & (n - 1)) * w / n, kx = (double) w / n / out;
+            const double y0 = (double) (id.y & (n - 1)) * h / n, ky = (double) h / n / out;
+            QImage part(out, out, QImage::Format_RGBA8888);
+            for (int y = 0; y < out; ++y) {
+                const double fy = qBound(0.0, y0 + (y + 0.5) * ky - 0.5, h - 1.0);
+                const int ya = (int) fy, yb = qMin(ya + 1, h - 1);
+                const int wy = (int) ((fy - ya) * 256);
+                const uchar *ra = img.constScanLine(ya);
+                const uchar *rb = img.constScanLine(yb);
+                uchar *dst = part.scanLine(y);
+                for (int x = 0; x < out; ++x) {
+                    const double fx = qBound(0.0, x0 + (x + 0.5) * kx - 0.5, w - 1.0);
+                    const int xa = (int) fx, xb = qMin(xa + 1, w - 1);
+                    const int wx = (int) ((fx - xa) * 256);
+                    for (int c = 0; c < 4; ++c) {
+                        const int top = ra[xa * 4 + c] * (256 - wx) + ra[xb * 4 + c] * wx;
+                        const int bottom = rb[xa * 4 + c] * (256 - wx) + rb[xb * 4 + c] * wx;
+                        *dst++ = (uchar) ((top * (256 - wy) + bottom * wy) >> 16);
+                    }
+                }
+            }
+            img = part;
+        }
+        const int side = imageUp > 0 ? img.width() : img.width() > 256 ? 512 : 256;
         if (img.width() != side || img.height() != side)
             img = img.scaled(side, side, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         img = img.convertToFormat(QImage::Format_RGBA8888);
@@ -422,6 +454,7 @@ void Map3DTerrain::startLoad(const TilePtr &tile)
     tile->loading = true;
     tile->building = false;
     tile->imageDone = tile->imageFailed = tile->imageNone = false;
+    tile->imageUp = 0;
     tile->elevDone = tile->elevFailed = false;
     tile->image.clear();
     tile->elev.reset();
@@ -431,19 +464,7 @@ void Map3DTerrain::startLoad(const TilePtr &tile)
     if (!m_relief) {
         tile->elevDone = true;
     } else {
-        const TileId eid = elevId(tile->id);
-        const quint64 ekey = eid.key();
-        if (auto e = m_elevCache.object(ekey)) {
-            tile->elev = *e;
-            tile->elevDone = true;
-        } else if (elevRefused(ekey)) {
-            tile->elevDone = tile->elevFailed = true;
-        } else {
-            const bool asked = m_elevWait.contains(ekey);
-            m_elevWait[ekey].append(key);
-            if (!asked)
-                askElev(eid);
-        }
+        wantElev(tile, elevId(tile->id));
     }
 
     // picture
@@ -453,12 +474,47 @@ void Map3DTerrain::startLoad(const TilePtr &tile)
     if (!map.isValid() || tile->imageNone) {
         tile->imageDone = tile->imageFailed = true;
     } else {
-        const quint64 uid = ((quint64) map.toUInt() << 56) | key;
-        m_imageWait.insert(uid, {key, m_now});
-        // answered by imageLoaded() or imageError(), which may be from within this call
-        QMetaObject::invokeMethod(m_loader, "loadTile", Qt::DirectConnection, Q_ARG(quint64, uid));
+        askImage(tile, 0);
     }
     advance(tile);
+}
+
+// the picture of a tile, or of the tile so many zooms above it
+void Map3DTerrain::askImage(const TilePtr &tile, int up)
+{
+    const QVariant map = m_loader ? m_loader->property("mapIndex") : QVariant();
+    const TileId id(tile->id.z - up, tile->id.x >> up, tile->id.y >> up);
+    const quint64 uid = ((quint64) map.toUInt() << 56) | id.key();
+    m_imageWait.insert(uid, {tile->id.key(), QDateTime::currentMSecsSinceEpoch(), up});
+    // answered by imageLoaded() or imageError(), which may be from within this call
+    QMetaObject::invokeMethod(m_loader, "loadTile", Qt::DirectConnection, Q_ARG(quint64, uid));
+}
+
+// The heights of a tile: those of the zoom that suits it or, when they are not given
+// (offline with coarser ones kept on disk, a request that failed), of the closest zoom
+// above that has them. Coarser, but the ground stays where it is: a tile with no heights
+// is drawn at the level of the sea, and the ground would fall there as it is looked closer
+void Map3DTerrain::wantElev(const TilePtr &tile, TileId eid)
+{
+    for (;; eid = TileId(eid.z - 1, eid.x >> 1, eid.y >> 1)) {
+        const quint64 ekey = eid.key();
+        if (auto e = m_elevCache.object(ekey)) {
+            tile->elev = *e;
+            tile->elevDone = true;
+            return;
+        }
+        if (!elevRefused(ekey)) {
+            const bool asked = m_elevWait.contains(ekey);
+            m_elevWait[ekey].append(tile->id.key());
+            if (!asked)
+                askElev(eid);
+            return;
+        }
+        if (eid.z <= 0) {
+            tile->elevDone = tile->elevFailed = true;
+            return;
+        }
+    }
 }
 
 void Map3DTerrain::imageLoaded(quint64 uid, QByteArray data)
@@ -475,19 +531,30 @@ void Map3DTerrain::imageError(quint64 uid, QString reason)
 void Map3DTerrain::imageDone(quint64 uid, const QByteArray &data, bool failed)
 {
     // the loader tells of every tile it loads, of the flat map too
-    const auto it = m_imageWait.constFind(uid);
-    if (it == m_imageWait.constEnd())
+    const auto waiting = m_imageWait.values(uid);
+    if (waiting.isEmpty())
         return;
-    const quint64 key = it->key;
-    m_imageWait.erase(it);
+    m_imageWait.remove(uid);
 
-    const TilePtr tile = m_tiles.value(key);
-    if (!tile || !tile->loading || tile->imageDone)
-        return;
-    tile->image = data;
-    tile->imageFailed = failed;
-    tile->imageDone = true;
-    advance(tile);
+    for (const auto &w : waiting) {
+        const TilePtr tile = m_tiles.value(w.key);
+        if (!tile || !tile->loading || tile->imageDone)
+            continue;
+        // Offline the pictures are those kept on disk, and they are kept of the zooms that
+        // were looked at: a place seen close on the flat map has the close ones, and may
+        // have none of the zooms between. A tile with no picture of its own takes a part
+        // of the closest one above, enlarged, so the ground is drawn down to the pictures
+        // there are, not left at the last zoom that has them all
+        if (failed && m_offline && w.up < ImageUpMax && tile->id.z - w.up - 1 >= qMax(0, m_minZoom)) {
+            askImage(tile, w.up + 1);
+            continue;
+        }
+        tile->image = data;
+        tile->imageFailed = failed;
+        tile->imageUp = failed ? 0 : w.up;
+        tile->imageDone = true;
+        advance(tile);
+    }
 }
 
 void Map3DTerrain::checkWaiting()
@@ -566,10 +633,15 @@ void Map3DTerrain::elevLoaded(const TileId &eid, ElevPtr elev)
         const TilePtr tile = m_tiles.value(key);
         if (!tile || !tile->loading || tile->elevDone)
             continue;
-        tile->elev = elev;
-        tile->elevFailed = !elev;
-        tile->elevDone = true;
-        advance(tile);
+        if (elev) {
+            tile->elev = elev;
+            tile->elevDone = true;
+        } else {
+            // the heights of a zoom above, when there are any
+            wantElev(tile, eid);
+        }
+        if (tile->elevDone)
+            advance(tile);
     }
     if (elev)
         emit heightsChanged();
@@ -585,8 +657,12 @@ void Map3DTerrain::advance(const TilePtr &tile)
     // was there, did not this time: a picture is not given up for the heights, nor the
     // heights for a picture. Asked once more later, after a longer pause
     if (tile->ready) {
-        const bool better = (!tile->picture && !tile->imageFailed) || (tile->flat && !tile->elevFailed);
-        const bool worse = (tile->picture && tile->imageFailed) || (!tile->flat && tile->elevFailed);
+        const int elevZoom = tile->elev ? tile->elev->id.z : -1;
+        const bool both = tile->picture && !tile->imageFailed;
+        const bool better = (!tile->picture && !tile->imageFailed) || (both && tile->imageUp < tile->pictureUp)
+                            || elevZoom > tile->elevZoom;
+        const bool worse = (tile->picture && tile->imageFailed) || (both && tile->imageUp > tile->pictureUp)
+                           || elevZoom < tile->elevZoom;
         if (!better || worse) {
             tile->loading = false;
             --m_loading;
@@ -605,8 +681,10 @@ void Map3DTerrain::advance(const TilePtr &tile)
     const TileId id = tile->id;
     const QByteArray image = tile->image;
     const ElevPtr elev = tile->elev;
-    QtConcurrent::run(&m_pool, [id, image, elev]() { return build(id, image, elev); })
-        .then(this, [this, tile](Built r) {
+    const int elevZoom = elev ? elev->id.z : -1;
+    const int imageUp = tile->imageUp;
+    QtConcurrent::run(&m_pool, [id, image, imageUp, elev]() { return build(id, image, imageUp, elev); })
+        .then(this, [this, tile, elevZoom, imageUp](Built r) {
             // dropped meanwhile, or loaded anew
             if (m_tiles.value(tile->id.key()) != tile || !tile->building)
                 return;
@@ -621,9 +699,14 @@ void Map3DTerrain::advance(const TilePtr &tile)
             tile->serial = ++m_serial;
             tile->ready = true;
             tile->picture = !tile->imageFailed;
+            tile->pictureUp = tile->picture ? imageUp : 0;
             tile->flat = tile->elevFailed;
-            // a picture the map has none of is not one that failed: not asked again
-            tile->blank = (tile->imageFailed && !tile->imageNone) || tile->elevFailed;
+            tile->elevZoom = elevZoom;
+            // a picture the map has none of is not one that failed: not asked again;
+            // heights of a zoom above are asked again as those that were not given
+            const bool coarse = m_relief && elevZoom < elevId(tile->id).z;
+            tile->blank = (tile->imageFailed && !tile->imageNone) || tile->pictureUp > 0
+                          || tile->elevFailed || coarse;
             tile->pause = RetryPause;
             tile->retry = tile->blank ? QDateTime::currentMSecsSinceEpoch() + RetryPause : 0;
             tile->image.clear();

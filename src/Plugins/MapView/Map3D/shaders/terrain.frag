@@ -12,12 +12,17 @@ layout(std140, binding = 0) uniform buf
     vec4 tile;
     vec4 light;
     vec4 fog;
+    vec4 parts; // quarters drawn, 1 or 0: north-west, north-east, south-west, south-east
 } ubuf;
 
 layout(binding = 1) uniform sampler2D map;
 
 void main()
 {
+    // a tile drawn in place of some of its parts only
+    int quarter = (v_uv.x >= 0.5 ? 1 : 0) + (v_uv.y >= 0.5 ? 2 : 0);
+    if (ubuf.parts[quarter] < 0.5)
+        discard;
     vec3 c = texture(map, v_uv).rgb * v_shade;
     // haze: the ground far away fades to the colour of the horizon
     float f = v_depth * ubuf.fog.w;

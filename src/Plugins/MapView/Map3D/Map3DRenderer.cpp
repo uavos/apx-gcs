@@ -34,7 +34,7 @@ const QVector3D ColorZenith(0.20f, 0.42f, 0.74f);
 // lines behind the ground
 constexpr float HiddenOpacity = 0.3f;
 
-constexpr int TerrainUbufSize = 64 + 3 * 16;
+constexpr int TerrainUbufSize = 64 + 4 * 16;
 constexpr int SkyUbufSize = 64 + 5 * 16;
 constexpr int LineUbufSize = 64 + 16;
 constexpr int MeshUbufSize = 2 * 64 + 16;
@@ -431,6 +431,7 @@ void Map3DRenderer::render(QRhiCommandBuffer *cb)
         put(data + 64, ft.x, ft.y, ft.size, m_frame.heightScale);
         put(data + 80, SunDir, Ambient);
         put(data + 96, ColorHorizon, m_frame.fog);
+        put(data + 112, ft.parts & 1, (ft.parts >> 1) & 1, (ft.parts >> 2) & 1, (ft.parts >> 3) & 1);
         u->updateDynamicBuffer(t->ubuf.get(), 0, TerrainUbufSize, data);
         tiles.append({t, 0});
     }

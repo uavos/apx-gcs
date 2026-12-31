@@ -13,6 +13,7 @@ layout(std140, binding = 0) uniform buf
     vec4 tile;  // north-west corner: x, y; size; height scale
     vec4 light; // direction to the sun; ambient light
     vec4 fog;   // colour; density
+    vec4 parts; // quarters drawn, 1 or 0: north-west, north-east, south-west, south-east
 } ubuf;
 
 void main()
