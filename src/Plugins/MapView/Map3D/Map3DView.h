@@ -62,7 +62,7 @@ struct Map3DFrame
         quint32 revision{};
         QMatrix4x4 model;
     };
-    enum { Route, Zones, Unit, LinesCount };
+    enum { Route, Zones, Unit, Layers, LinesCount };
     Lines lines[LinesCount];
 
     // coloured triangles: see Map3DView::MeshVertexSize
@@ -199,6 +199,11 @@ public:
     Q_INVOKABLE QVector4D unitMark();
     // everything is loaded anew: the renderer lost what it had
     Q_INVOKABLE void reload();
+    // A line of another plugin, drawn in the scene as the lines of the mission are: a path
+    // of coordinates with altitudes above the sea [m], kept above the ground. A line of the
+    // same name is replaced, an empty path removes it
+    Q_INVOKABLE void setLine(const QString &name, const QVariantList &path, const QColor &color, double width = 1.5);
+    Q_INVOKABLE void removeLine(const QString &name);
 
 signals:
     void tileLoaderChanged();
@@ -315,6 +320,19 @@ private:
     double unitHeight();
     // the scale of the model of the aircraft at a place of the scene
     double unitScale(const QVector3D &pos) const;
+
+    // lines of other plugins, from their own point of the plane
+    struct Line
+    {
+        QList<TrackPoint> points;
+        QColor color;
+        float width;
+    };
+    QMap<QString, Line> m_layerLines;
+    double m_layersX{};
+    double m_layersY{};
+    bool m_layersDirty{};
+    void rebuildLayers();
 
     void refresh();
     void prepare();

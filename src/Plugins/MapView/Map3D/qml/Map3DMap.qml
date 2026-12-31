@@ -34,6 +34,9 @@ Item {
     property var map3d // the Map3D plugin
     property var host  // the item that holds this view, see Map3DPlugin.qml
 
+    // the view itself, for the layers of other plugins (Map3DPlugin.qml)
+    readonly property alias view3d: view
+
     readonly property var map: ui.map
     readonly property var tiles: apx.tools ? apx.tools.location : null
 

@@ -72,6 +72,27 @@ The view opens on what the flat map shows, and the flat map is left on what the 
   `Storage/terrain` as they come, and are not loaded in the offline mode of the tiles loader.
   Where there are no heights the ground is drawn flat.
 
+## Layers of other plugins
+
+What another plugin draws on the flat map it draws over the 3D map itself, the 3D map gives the
+place. As the flat map is known to plugins as `ui.map`, the 3D map is known as `ui.map3d`: an
+item over the view that stays while the view comes and goes. A plugin puts a layer into it,
+an `AppPlugin` with `uiComponent: "map3d"` and `ui.map3d` as its parent, and places its marks
+with:
+
+- `ui.map3d.view`: the view while the 3D map is shown (its `center`, `bearing`, `distance`), or null;
+- `ui.map3d.revision`: another every time the picture moves, the marks are placed again;
+- `ui.map3d.project(lat, lon, hmsl)`: the place of a point on the item, `z > 0` when it is in
+  front of the camera;
+- `ui.map3d.groundHeight(lat, lon)`: the height of the ground, NaN while it is not loaded;
+- `ui.map3d.setLine(name, path, color, width)`: a line in the scene, drawn as the lines of the
+  mission are (hidden behind the ground, kept above it): a path of coordinates with altitudes
+  above the sea. A line of the same name is replaced, an empty path removes it; the lines are
+  kept while the view comes and goes.
+
+The Traffic plugin draws its aircraft so, and the path of the one chosen
+(`TrafficMap3DLayer.qml`).
+
 ## Implementation
 
 The view is a `QQuickRhiItem`: it draws with the graphics API Qt Quick itself uses (OpenGL,

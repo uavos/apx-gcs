@@ -326,6 +326,7 @@ Map3DView::Map3DView(QQuickItem *parent)
             m_routeTimer.start();
         m_settleTimer.start();
         m_unitDirty = true;
+        m_layersDirty = !m_layerLines.isEmpty();
         refresh();
     });
 
@@ -740,6 +741,69 @@ void Map3DView::rebuildUnit()
     auto &m = m_frame.mesh[Map3DFrame::Curtain];
     m.vertices = curtain.data;
     ++m.revision;
+}
+
+// ---- lines of other plugins
+
+void Map3DView::setLine(const QString &name, const QVariantList &path, const QColor &color, double width)
+{
+    Line line;
+    line.color = color;
+    line.width = width;
+    line.points.reserve(path.size());
+    for (const auto &v : path) {
+        const auto c = v.value<QGeoCoordinate>();
+        if (!c.isValid())
+            continue;
+        line.points.append({mercX(c.longitude()), mercY(c.latitude()), (float) c.altitude(), (float) qQNaN()});
+    }
+    if (line.points.size() < 2) {
+        removeLine(name);
+        return;
+    }
+    m_layerLines.insert(name, line);
+    m_layersDirty = true;
+    refresh();
+}
+
+void Map3DView::removeLine(const QString &name)
+{
+    if (!m_layerLines.remove(name))
+        return;
+    m_layersDirty = true;
+    refresh();
+}
+
+void Map3DView::rebuildLayers()
+{
+    m_layersDirty = false;
+    LineBuilder lines;
+    bool first = true;
+    for (auto &line : m_layerLines) {
+        if (first) {
+            first = false;
+            m_layersX = line.points.constFirst().x;
+            m_layersY = line.points.constFirst().y;
+        }
+        QList<QVector3D> pts;
+        pts.reserve(line.points.size());
+        for (auto &p : line.points) {
+            // the ground may get known after the line was given
+            float g;
+            if (std::isnan(p.ground) && m_terrain->height(p.x, p.y, &g, true))
+                p.ground = g;
+            float h = p.h;
+            if (!std::isnan(p.ground))
+                h = std::isnan(h) ? p.ground + 0.5f : qMax(h, p.ground + 0.5f);
+            if (std::isnan(h))
+                continue;
+            pts.append(QVector3D(p.x - m_layersX, p.y - m_layersY, h));
+        }
+        lines.polyline(pts, line.color, line.width, 1);
+    }
+    auto &l = m_frame.lines[Map3DFrame::Layers];
+    l.vertices = lines.data;
+    ++l.revision;
 }
 
 // ---- mission
@@ -1467,6 +1531,8 @@ void Map3DView::prepare()
     // mission and aircraft
     if (m_unitDirty)
         rebuildUnit();
+    if (m_layersDirty)
+        rebuildLayers();
 
     auto place = [&](double mx, double my) {
         QMatrix4x4 m;
@@ -1477,6 +1543,7 @@ void Map3DView::prepare()
     m_frame.lines[Map3DFrame::Route].model = place(m_routeX, m_routeY);
     m_frame.lines[Map3DFrame::Unit].model = place(m_unitX, m_unitY);
     m_frame.lines[Map3DFrame::Zones].model = place(m_zonesX, m_zonesY);
+    m_frame.lines[Map3DFrame::Layers].model = place(m_layersX, m_layersY);
     auto &zones = m_frame.mesh[Map3DFrame::ZoneBodies];
     zones.model = place(m_zonesX, m_zonesY);
     zones.visible = !zones.vertices.isEmpty();

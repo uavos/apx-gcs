@@ -61,6 +61,56 @@ AppPlugin {
         restoreMode: Binding.RestoreBindingOrValue
     }
 
+    // What other plugins draw on the map is theirs to draw over this one too. As the flat map
+    // is known to them as ui.map, this item is known as ui.map3d: a plugin puts a layer of
+    // its own into it (an AppPlugin with uiComponent "map3d" and this item as its parent),
+    // and places its marks by the view. The item stays while the view comes and goes
+    //   view              the Map3DView while the 3D map is shown, or null
+    //   revision          another every time the picture moves: marks are placed again
+    //   project(lat, lon, hmsl)   place of a point on this item: x, y, and z > 0 when it
+    //                             is in front of the camera
+    //   groundHeight(lat, lon)    height of the ground above the sea [m], NaN while not known
+    //   setLine(name, path, color, width)   a line in the scene: a path of coordinates with
+    //                             altitudes above the sea, kept while the view comes and
+    //                             goes; an empty path removes it
+    Item {
+        id: layers
+        anchors.fill: parent
+        z: 1 // over the view and its marks
+        clip: true // a mark of a place above the view is not drawn over what is there
+        visible: plugin.shown && view !== null
+
+        readonly property var view: plugin.item ? plugin.item.view3d : null
+        readonly property int revision: view ? view.revision : 0
+
+        function project(lat, lon, hmsl)
+        {
+            return view ? view.project(lat, lon, hmsl) : Qt.vector3d(0, 0, -1)
+        }
+        function groundHeight(lat, lon)
+        {
+            return view ? view.groundHeight(lat, lon) : NaN
+        }
+
+        // the lines are given to every view anew: it is made each time the 3D map is shown
+        property var lines: ({})
+        function setLine(name, path, color, width)
+        {
+            if(path && path.length > 1) lines[name] = {path: path, color: color, width: width > 0 ? width : 1.5}
+            else delete lines[name]
+            if(!view) return
+            if(lines[name]) view.setLine(name, path, lines[name].color, lines[name].width)
+            else view.removeLine(name)
+        }
+        onViewChanged: {
+            if(!view) return
+            for(var name in lines)
+                view.setLine(name, lines[name].path, lines[name].color, lines[name].width)
+        }
+
+        Component.onCompleted: application.registerUiComponent(layers, "map3d")
+    }
+
     // the flat map is left on what the view showed
     onShownChanged: {
         if(shown || !flatMap) return
