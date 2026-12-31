@@ -80,6 +80,9 @@ AppPlugin {
     function open()
     {
         if (view.item) {
+            // not every window system brings a minimized window back when it is activated
+            if (view.item.window.visibility === Window.Minimized)
+                view.item.window.showNormal()
             view.item.window.raise()
             view.item.window.requestActivate()
         } else {
