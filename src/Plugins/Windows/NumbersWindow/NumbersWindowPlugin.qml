@@ -63,6 +63,9 @@ AppPlugin {
         descr: plugin.descr
         icon: plugin.icon
         parentFact: apx.windows
+        // the menu is hidden until it has an entry: shown by the windows of the other
+        // plugins as they are added, there may be none of them
+        Component.onCompleted: apx.windows.visible = true
         onTriggered: plugin.open()
         onValueChanged: {
             if (value) plugin.open()
