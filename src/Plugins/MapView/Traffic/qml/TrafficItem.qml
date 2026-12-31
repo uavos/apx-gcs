@@ -86,90 +86,22 @@ MapQuickItem {
         }
 
         // info panel
-        Rectangle {
+        TrafficInfo {
             visible: showInfo
             anchors.left: icon.right
             anchors.leftMargin: 2
             anchors.verticalCenter: icon.verticalCenter
-            width: infoColumn.implicitWidth + fs
-            height: infoColumn.implicitHeight + fs*0.6
-            radius: 3
-            color: "#D0000000"
-            border.color: pinned ? "#fff" : levelColor
-            border.width: pinned ? 2 : 1
+            aircraft: model
+            traffic: item.traffic
+            levelColor: item.levelColor
+            pinned: item.pinned
+            fs: item.fs
 
             // a click on the pinned panel unpins it
             TapHandler {
                 onTapped: {
                     traffic.selected = ""
                     traffic.highlighted = ""
-                }
-            }
-
-            Column {
-                id: infoColumn
-                anchors.centerIn: parent
-                spacing: 1
-
-                // callsign (or the hex when not reported) and the ICAO hex
-                Row {
-                    spacing: fs*0.5
-                    Text {
-                        id: callsignText
-                        text: model.callsign || model.hex.toUpperCase()
-                        color: levelColor
-                        font: apx.font_narrow(fs, true)
-                    }
-                    Text {
-                        visible: model.callsign.length > 0
-                        text: model.hex.toUpperCase()
-                        color: "#aaa"
-                        font: apx.font_narrow(fs)
-                        anchors.baseline: callsignText.baseline
-                    }
-                }
-                Text {
-                    text: model.categoryText + (model.type ? "  " + model.type : "")
-                    color: "#ccc"
-                    font: apx.font_narrow(fs)
-                }
-                // the baro altitude (the one compared with the unit) and the vertical speed
-                // with the climb or descent icon (the narrow font has no arrow glyphs)
-                Row {
-                    spacing: 0
-                    Text {
-                        text: model.onGround ? "GND" : ("BARO " + altText(model.altBaroM))
-                        color: "#fff"
-                        font: apx.font_narrow(fs)
-                    }
-                    MaterialIcon {
-                        visible: !model.onGround && Math.abs(model.vsMs) > 0.5
-                        anchors.verticalCenter: parent.verticalCenter
-                        name: model.vsMs > 0 ? "arrow-up-bold" : "arrow-down-bold"
-                        size: fs*0.9
-                        color: "#fff"
-                    }
-                    Text {
-                        visible: !model.onGround && Math.abs(model.vsMs) > 0.5
-                        text: traffic.vsText(Math.abs(model.vsMs), nm)
-                        color: "#fff"
-                        font: apx.font_narrow(fs)
-                    }
-                }
-                // the altitude above the unit and the time to the proximity zone
-                Text {
-                    visible: !isNaN(model.dAltM) || isFinite(model.tauS)
-                    text: (isNaN(model.dAltM) ? "" : "\u0394" + traffic.altDiffText(model.dAltM, nm) + "  ")
-                          + (isFinite(model.tauS) ? "\u03C4 " + traffic.tauText(model.tauS) : "")
-                    color: levelColor
-                    font: apx.font_narrow(fs)
-                }
-                Text {
-                    text: (model.gsKt > 0 ? traffic.spdText(model.gsKt, nm) + "  " : "")
-                          + traffic.distText(model.distKm, nm) + "  "
-                          + ("00"+Math.round(model.brg)).slice(-3) + "\u00B0"
-                    color: "#aaa"
-                    font: apx.font_narrow(fs)
                 }
             }
         }

@@ -409,6 +409,7 @@ Traffic::Traffic(Fact *parent)
     loadQml("qrc:/" PLUGIN_NAME "/TrafficPlugin.qml");      // the list, instruments panel
     loadQml("qrc:/" PLUGIN_NAME "/TrafficRadarPlugin.qml"); // the radar, instruments panel
     loadQml("qrc:/" PLUGIN_NAME "/TrafficMapLayer.qml");    // aircraft and airspaces on the map
+    loadQml("qrc:/" PLUGIN_NAME "/TrafficMap3DLayer.qml");  // aircraft on the 3D map
 
     // 3D traffic window, visibility follows f_view3d (as the Ats RSSI window)
     QVariantMap opts;
