@@ -24,8 +24,10 @@ import QtPositioning
 
 import Apx.Common
 
-// ADS-B aircraft over the 3D map: the icons of the flat map (TrafficItem.qml), each at its
-// altitude, with a line down to the ground under it that tells where over the map it is.
+// ADS-B aircraft over the 3D map: bodies in the scene, of the shapes of this plugin
+// (TrafficShapes.qml: one for each icon of the flat map), drawn by the 3D map, each
+// at its altitude and turned along its track, with a line down to the ground under it that
+// tells where over the map it is.
 // The info panel on hover, pinned by a click, as on the flat map. The marks are placed by
 // the 3D map (ui.map3d, see Map3DPlugin.qml of the Map3D plugin) every time its picture moves
 Item {
@@ -46,14 +48,46 @@ Item {
         enabled: layer3d.shown
         function onRevisionChanged(){ layer3d.traffic.setMapCenter(layer3d.view.center) }
     }
-    onShownChanged: if(shown) traffic.setMapCenter(view.center)
+    onShownChanged: {
+        if(shown) traffic.setMapCenter(view.center)
+        modelsTimer.restart()
+    }
 
     // the path of the chosen aircraft: a line of the scene, drawn by the 3D map itself
     readonly property var trackPath: traffic.active ? traffic.track : []
     function putTrack(){ if(map3d) map3d.setLine("traffic.track", trackPath, "#00FFFF", 2) }
     onTrackPathChanged: putTrack()
-    onMap3dChanged: putTrack()
-    Component.onCompleted: putTrack()
+    onMap3dChanged: { putTrack(); putShapes() }
+    Component.onCompleted: { putTrack(); putShapes() }
+
+    // the shapes of the bodies are of this plugin, the 3D map is given them
+    TrafficShapes { id: shapes }
+    function putShapes()
+    {
+        if(!map3d) return
+        for(var i = 0; i < shapes.names.length; ++i)
+            map3d.setShape("traffic." + shapes.names[i], shapes.shape(shapes.names[i]))
+    }
+
+    // the bodies: given to the 3D map all at once, a moment after any of them is changed
+    function putModels()
+    {
+        if(!map3d) return
+        var list = []
+        if(shown) {
+            for(var i = 0; i < marks.count; ++i) {
+                var it = marks.itemAt(i)
+                if(it && it.body) list.push(it.body)
+            }
+        }
+        map3d.setModels("traffic", list)
+    }
+    Timer {
+        id: modelsTimer
+        interval: 0
+        onTriggered: layer3d.putModels()
+    }
+    Component.onDestruction: if(map3d) map3d.setModels("traffic", [])
 
     // a click anywhere else (the ground, the sky, a mark of the mission) drops the choice
     Connections {
@@ -80,7 +114,9 @@ Item {
     }
 
     Repeater {
+        id: marks
         model: layer3d.shown ? layer3d.traffic.aircraft : null
+        onCountChanged: modelsTimer.restart()
         delegate: Item {
             id: item
 
@@ -113,16 +149,13 @@ Item {
                     return Qt.vector3d(0, 0, -1)
                 return layer3d.map3d.project(model.coordinate.latitude, model.coordinate.longitude, ground)
             }
-            // Where the track points on the screen: to a place ahead of the aircraft, so it
-            // is right whatever side the camera looks from (the track is true north)
-            readonly property real turn: {
-                layer3d.map3d.revision
-                var ahead = model.coordinate.atDistanceAndAzimuth(Math.max(200, layer3d.view.distance*0.05), model.track)
-                var p = layer3d.map3d.project(ahead.latitude, ahead.longitude, hmsl)
-                if(p.z <= 0 || (Math.abs(p.x - place.x) < 0.01 && Math.abs(p.y - place.y) < 0.01))
-                    return model.track - layer3d.view.bearing
-                return Math.atan2(p.x - place.x, place.y - p.y) * 180 / Math.PI
-            }
+            // the body in the scene; the one chosen is lighter
+            readonly property var body: model.own ? null
+                                      : ({shape: "traffic." + shapes.name(model.icon), scale: model.iconScale,
+                                          lat: model.coordinate.latitude, lon: model.coordinate.longitude,
+                                          hmsl: hmsl, yaw: model.track,
+                                          color: (pinned || highlighted) ? Qt.lighter(levelColor, 1.6) : levelColor})
+            onBodyChanged: modelsTimer.restart()
 
             // our own aircraft (at the unit) is not drawn
             visible: !model.own && place.z > 0
@@ -145,15 +178,17 @@ Item {
                 antialiasing: true
             }
 
-            MaterialIcon {
+            // The place of the body on the screen: it is drawn by the 3D map, here is what
+            // is around it. A ring when it is chosen or pointed at
+            Rectangle {
                 id: icon
                 anchors.centerIn: parent
-                name: model.icon
-                size: Style.buttonSize*0.8*model.iconScale
-                color: item.levelColor
-                rotation: item.turn
-                style: Text.Outline
-                styleColor: (item.showInfo || item.highlighted) ? "#fff" : "#000"
+                width: Style.buttonSize*1.1
+                height: width
+                radius: width/2
+                color: "transparent"
+                border.width: 1
+                border.color: (item.showInfo || item.highlighted) ? "#fff" : "transparent"
             }
 
             // A mouse area, not the handlers of the flat map item: the 3D map under the
