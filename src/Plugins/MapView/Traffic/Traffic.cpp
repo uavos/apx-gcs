@@ -1060,7 +1060,15 @@ QVariantList Traffic::track() const
     if (auto a = _aircraft->get(hex); a && a->coordinate.isValid()) {
         QGeoCoordinate c(a->coordinate.latitude(), a->coordinate.longitude(),
                          a->onGround ? qQNaN() : a->altM());
-        if (path.isEmpty() || path.constLast().value<QGeoCoordinate>().distanceTo(c) > 1)
+        // the distance is a flat one: the altitude is compared apart, known or not as well
+        bool apart = path.isEmpty();
+        if (!apart) {
+            const auto last = path.constLast().value<QGeoCoordinate>();
+            const bool known = !qIsNaN(c.altitude());
+            apart = last.distanceTo(c) > 1 || known != !qIsNaN(last.altitude())
+                    || (known && qAbs(last.altitude() - c.altitude()) > 1);
+        }
+        if (apart)
             path.append(QVariant::fromValue(c));
     }
     return path;
