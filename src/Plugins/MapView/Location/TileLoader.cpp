@@ -193,6 +193,9 @@ TileLoader::TileLoader(Fact *parent)
     connect(this, &Fact::actionsUpdated, this, listed);
     listed();
 
+    // another map has credits and a notice of its own
+    connect(this, &TileLoader::mapChanged, this, &TileLoader::mapInfoChanged);
+
     // tiles not drawn while offline are asked when online again
     connect(f_offline, &Fact::valueChanged, this, [this]() {
         if (f_offline->value().toBool())
@@ -443,7 +446,7 @@ void TileLoader::viewportReply()
     _viewportMap = m;
     _viewportCopyright = copyright;
     if (m == _map)
-        emit mapChanged();
+        emit mapInfoChanged(); // the same map and tiles: its credits only
 }
 
 // maps in PMTiles files
@@ -1427,7 +1430,7 @@ void TileLoader::sourceDown(int map, const QString &reason, bool refused)
         apxConsoleW() << tr("Map tiles not loaded").append(':') << _maps.at(map).id() << reason;
     }
     if (map == _map)
-        emit mapChanged();
+        emit mapInfoChanged();
 }
 
 void TileLoader::sourceUp(int map)
@@ -1435,7 +1438,7 @@ void TileLoader::sourceUp(int map)
     if (!_down.remove(map))
         return;
     if (map == _map)
-        emit mapChanged();
+        emit mapInfoChanged(); // the notice
 }
 
 // tiles on disk: those looked at are kept and shown from there after, with no connection too

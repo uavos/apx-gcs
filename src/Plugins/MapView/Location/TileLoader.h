@@ -47,9 +47,9 @@ class TileLoader : public Fact
     Q_PROPERTY(int mapIndex READ mapIndex NOTIFY mapChanged)
     // the least zoom the map drawn has tiles of: none are given of the zooms below
     Q_PROPERTY(int mapMinZoom READ mapMinZoom NOTIFY mapChanged)
-    Q_PROPERTY(QString mapAttribution READ mapAttribution NOTIFY mapChanged)
+    Q_PROPERTY(QString mapAttribution READ mapAttribution NOTIFY mapInfoChanged)
     // why the map draws no tiles: a key not set, a server that refused
-    Q_PROPERTY(QString mapNotice READ mapNotice NOTIFY mapChanged)
+    Q_PROPERTY(QString mapNotice READ mapNotice NOTIFY mapInfoChanged)
 
 public:
     TileLoader(Fact *parent = nullptr);
@@ -418,7 +418,11 @@ signals:
 
     void requestCountChanged();
 
-    void mapChanged();
+    void mapChanged(); // another map is shown, or the same one has other tiles
+    // What is told about the map shown: its credits (of the place looked at, for some maps)
+    // and its notice. The map and its tiles are the same: nothing is to be loaded anew.
+    // Sent with mapChanged() too
+    void mapInfoChanged();
     void mapsChanged();
     void visibleAreaChanged(double latN, double lonW, double latS, double lonE, int zoom);
     // tiles drawn are no longer what their source gives: to be asked anew

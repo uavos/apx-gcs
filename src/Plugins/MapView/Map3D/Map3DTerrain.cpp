@@ -297,12 +297,14 @@ void Map3DTerrain::setLoader(QObject *loader)
     if (m_loader)
         m_loader->disconnect(this);
     m_loader = loader;
+    m_map = -2; // no map is the same as the one of another loader
     if (m_loader) {
         // by name: the loader is of another plugin, known here as an object only
         connect(m_loader, SIGNAL(tileLoaded(quint64, QByteArray)), this, SLOT(imageLoaded(quint64, QByteArray)));
         connect(m_loader, SIGNAL(tileError(quint64, QString)), this, SLOT(imageError(quint64, QString)));
         connect(m_loader, SIGNAL(mapChanged()), this, SLOT(mapChanged()));
-        connect(m_loader, SIGNAL(tilesChanged()), this, SLOT(mapChanged()));
+        connect(m_loader, SIGNAL(mapInfoChanged()), this, SLOT(mapChanged()));
+        connect(m_loader, SIGNAL(tilesChanged()), this, SLOT(tilesChanged()));
     }
     mapChanged();
 }
@@ -324,8 +326,39 @@ void Map3DTerrain::setRelief(bool v)
 
 void Map3DTerrain::mapChanged()
 {
+    // Told of another map, and of what the loader says about the one shown (mapInfoChanged:
+    // the credits of the place looked at, a source that is down or up again). The tiles are
+    // dropped for other pictures only: dropped for the credits, the ground was gone for a
+    // frame every time the view came to a place of other credits.
+    const int map = m_loader ? m_loader->property("mapIndex").toInt() : -1;
+    const QString id = m_loader ? m_loader->property("mapId").toString() : QString();
+    const int minZoom = m_loader ? m_loader->property("mapMinZoom").toInt() : 0;
+    const QString notice = m_loader ? m_loader->property("mapNotice").toString() : QString();
+    const bool same = m_map == map && m_mapId == id && m_minZoom == minZoom;
+    const bool noticed = m_mapNotice != notice;
+    m_map = map;
+    m_mapId = id;
+    m_minZoom = minZoom;
+    m_mapNotice = notice;
+    if (!same) {
+        tilesChanged();
+        return;
+    }
+    if (!noticed)
+        return;
+    // the source may give now what it did not: asked again with no pause
+    for (const auto &tile : std::as_const(m_tiles)) {
+        if (!tile->blank || tile->loading)
+            continue;
+        tile->pause = 0;
+        tile->retry = 0;
+    }
+    emit tileReady();
+}
+
+void Map3DTerrain::tilesChanged()
+{
     // other pictures: everything is loaded anew, the heights stay
-    m_minZoom = m_loader ? m_loader->property("mapMinZoom").toInt() : 0;
     clear();
     emit tileReady();
 }

@@ -138,9 +138,14 @@ private slots:
     void imageLoaded(quint64 uid, QByteArray data);
     void imageError(quint64 uid, QString reason);
     void mapChanged();
+    void tilesChanged();
     void checkWaiting();
 
 private:
+    // the map the tiles are of
+    int m_map{-2};
+    QString m_mapId;
+    QString m_mapNotice;
     int m_minZoom{};
     // a frame is asked for when what failed may be asked again: nothing else draws a view
     // that stands still
