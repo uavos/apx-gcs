@@ -999,8 +999,10 @@ void Traffic::dropGone()
         setSelected({});
     if (!_highlighted.isEmpty() && !_aircraft->contains(_highlighted))
         setHighlighted({});
-    // the paths go with their aircraft
-    if (_tracks.size() > _aircraft->rowCount())
+    // The paths go with their aircraft. Looked through with every reply, not when there are
+    // fewer aircraft only: one gone as another came would keep its path, joined to where it
+    // is when it comes back
+    if (!_tracks.isEmpty())
         _tracks.removeIf([this](const std::pair<const QString &, Track &> &t) { return !_aircraft->contains(t.first); });
 }
 
