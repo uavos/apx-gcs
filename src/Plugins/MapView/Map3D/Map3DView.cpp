@@ -1282,6 +1282,7 @@ void Map3DView::prepare()
 
     // the point looked at
     const bool following = m_follow && m_unitVisible && m_unitCoordinate.isValid();
+    const double wasTx = m_tx, wasTy = m_ty, wasBearing = m_bearing, wasTilt = m_tilt, wasDistance = m_distance;
     if (following) {
         m_tx = m_unitX;
         m_ty = m_unitY;
@@ -1588,6 +1589,13 @@ void Map3DView::prepare()
 
     if (moving)
         m_animTimer.start();
+
+    // the camera led by the aircraft: what shows where it looks is told, as when it is moved
+    // by hand
+    if (following
+        && (wasTx != m_tx || wasTy != m_ty || wasBearing != m_bearing || wasTilt != m_tilt
+            || wasDistance != m_distance))
+        emit cameraChanged();
 }
 
 void Map3DView::settle()
