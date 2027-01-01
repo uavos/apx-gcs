@@ -921,6 +921,7 @@ bool TileLoader::scanFolder(const QString &path)
     // the map is as deep as the deepest of them, the others are shown enlarged past theirs.
     QList<QSharedPointer<PMTiles>> archives;
     int zoom = 0;
+    int least = 32; // no tiles of the zooms below in any of them
     QStringList credits;
     for (const auto &file : std::as_const(found)) {
         const auto archive = folder.files.value(file).archive;
@@ -928,6 +929,7 @@ bool TileLoader::scanFolder(const QString &path)
             continue;
         archives.append(archive);
         zoom = qMax(zoom, archive->maxZoom());
+        least = qMin(least, archive->minZoom());
         if (!archive->attribution().isEmpty() && !credits.contains(archive->attribution()))
             credits.append(archive->attribution());
     }
@@ -965,6 +967,7 @@ bool TileLoader::scanFolder(const QString &path)
         // the same map, of other files: what was read of those before is dropped
         _files.insert(folder.map, archives);
         _maps[folder.map].maxZoom = zoom;
+        _maps[folder.map].minZoom = least;
         _maps[folder.map].attribution = credits.join(", ");
         reset();
         if (folder.map == _map)
@@ -980,6 +983,7 @@ bool TileLoader::scanFolder(const QString &path)
     tmap.source = path;
     tmap.attribution = credits.join(", ");
     tmap.maxZoom = zoom;
+    tmap.minZoom = least;
     tmap.keep = TileKeep::None; // the files are the tiles kept
     tmap.night = false;
 
