@@ -21,7 +21,11 @@ The buttons of the window:
 - **view**: how the numbers are laid out:
   - rows: line by line, as many in a line as the window is wide;
   - columns: column by column, as many in a column as the window is high;
-  - matrix: a set number of columns, chosen with the minus and plus buttons.
+  - matrix: a set number of columns, chosen with the minus and plus buttons;
+- **strip**: puts the window at the right edge of the screen, as high as the screen and one
+  number wide, the numbers one under another.
+
+The window may be as narrow as one button: the buttons go to the next line then.
 
 Every number is as wide as the widest one, so the columns are always even. What does not fit
 is scrolled. The view, the size of the numbers, the size and the place of the window are kept

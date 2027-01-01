@@ -45,6 +45,8 @@ import "qrc:/Apx/Controls/numbers"
       matrix  - a set number of columns, chosen with the minus and plus buttons.
     Every number is as wide as the widest one, so the columns are always even. The size of
     the numbers is changed with the two size buttons. What does not fit is scrolled.
+    The strip button puts the window at the right edge of the screen, as high as the screen
+    and one number wide.
     The view, the size of the numbers, the size and the place of the window are kept.
 */
 
@@ -146,7 +148,8 @@ AppPlugin {
 
                     width: prefs.width
                     height: prefs.height
-                    minimumWidth: toolSize * 8
+                    // one button wide: the buttons go to the next line in a narrow window
+                    minimumWidth: toolSize + gap * 2
                     minimumHeight: toolSize * 3
                     color: "#000"
                     // Owned by the main window, as the other plugin windows are.
@@ -222,6 +225,24 @@ AppPlugin {
                                 readonly property int fitColumns: Math.max(1, Math.floor((flick.width + win.gap) / (cellWidth + win.gap)))
                                 readonly property int fitRows: Math.max(1, Math.floor((flick.height + win.gap) / (win.itemSize + win.gap)))
 
+                                // a strip at the right edge of the screen: as high as the screen,
+                                // one number wide
+                                function strip()
+                                {
+                                    if (win.visibility !== Window.Windowed)
+                                        win.showNormal()
+                                    var area = application.windowWorkArea(win)
+                                    if (area.width <= 0 || area.height <= 0)
+                                        return
+                                    var w = numbersModel.count > 0 ? cellWidth : win.toolSize * 4
+                                    w = Math.min(area.width, Math.max(win.minimumWidth, Math.ceil(w + win.gap * 2)))
+                                    prefs.mode = 0
+                                    win.width = w
+                                    win.height = area.height
+                                    win.x = area.x + area.width - w
+                                    win.y = area.y
+                                }
+
                                 NumbersModel {
                                     id: numbersModel
                                     settingsName: "window"
@@ -285,9 +306,10 @@ AppPlugin {
                                     text: qsTr("No numbers: add them with the button below")
                                 }
 
-                                Row {
+                                Flow {
                                     id: tools
                                     anchors.left: parent.left
+                                    anchors.right: parent.right
                                     anchors.bottom: parent.bottom
                                     spacing: win.gap
 
@@ -326,6 +348,12 @@ AppPlugin {
                                                   : content.mode === 2 ? qsTr("matrix")
                                                   : qsTr("rows"))
                                         onTriggered: prefs.mode = (prefs.mode + 1) % 3
+                                    }
+                                    IconButton {
+                                        size: win.toolSize
+                                        iconName: "dock-right"
+                                        toolTip: qsTr("Strip at the right edge of the screen")
+                                        onTriggered: content.strip()
                                     }
                                     IconButton {
                                         visible: content.mode === 2

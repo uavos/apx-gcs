@@ -92,6 +92,10 @@ public:
     Q_INVOKABLE static bool isFixedPitch(const QFont &font);
     Q_INVOKABLE static QString materialIconChar(const QString &name);
 
+    // the part of the screen of the window its contents may take: without the panels
+    // of the system and the frame of the window
+    Q_INVOKABLE static QRect windowWorkArea(QQuickWindow *window);
+
     QStringList languages() const { return m_languages; }
 
     static AppPlugin *plugin(QString name);

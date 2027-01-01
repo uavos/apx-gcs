@@ -621,6 +621,13 @@ void App::updateAppFont()
     setFont(f);
 }
 
+QRect App::windowWorkArea(QQuickWindow *window)
+{
+    if (!window || !window->screen())
+        return {};
+    return window->screen()->availableGeometry().marginsRemoved(window->frameMargins());
+}
+
 QString App::materialIconChar(const QString &name)
 {
     return MaterialIcon::getChar(name);
