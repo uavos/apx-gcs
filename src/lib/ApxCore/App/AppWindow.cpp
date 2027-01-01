@@ -22,6 +22,7 @@
 #include "AppWindow.h"
 #include <App/App.h>
 #include <QCoreApplication>
+#include <QKeyEvent>
 #include <QScreen>
 #include <QWidget>
 
@@ -75,6 +76,10 @@ void AppWindow::updateWidget()
                 plugin->control = nullptr;
                 setValue(false);
             });
+#ifdef Q_OS_ANDROID
+            // the system back button closes the window
+            w->installEventFilter(this);
+#else
             connect(App::instance(),
                     &App::applicationStateChanged,
                     this,
@@ -83,6 +88,7 @@ void AppWindow::updateWidget()
                     &App::visibilityChanged,
                     this,
                     &AppWindow::applicationVisibilityChanged);
+#endif
 
             w->setWindowIcon(QApplication::windowIcon());
 
@@ -100,8 +106,15 @@ void AppWindow::updateWidget()
         }
         w->setAttribute(Qt::WA_DeleteOnClose);
         w->setWindowFlag(Qt::WindowMinimizeButtonHint, false);
+#ifdef Q_OS_ANDROID
+        // cover the whole screen the same way the main window does: a plain show()
+        // brings the system bars back and the screen layout jumps on every open and close
+        w->showFullScreen();
+        w->activateWindow();
+#else
         restoreState();
         w->show();
+#endif
         w->raise();
 
         connect(App::instance(), &App::appQuit, w, [this]() {
@@ -138,6 +151,20 @@ void AppWindow::updateWidget()
         setValue(true);
         return;
     }
+}
+
+bool AppWindow::eventFilter(QObject *obj, QEvent *event)
+{
+#ifdef Q_OS_ANDROID
+    if (obj == w && (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease)) {
+        if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Back) {
+            if (event->type() == QEvent::KeyRelease)
+                w->close();
+            return true;
+        }
+    }
+#endif
+    return Fact::eventFilter(obj, event);
 }
 
 void AppWindow::applicationStateChanged(Qt::ApplicationState state)

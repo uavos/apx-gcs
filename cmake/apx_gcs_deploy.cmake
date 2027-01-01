@@ -1,5 +1,46 @@
 set(APX_DEPLOY_DIR ${CMAKE_CURRENT_BINARY_DIR}/deploy)
 
+if(ANDROID)
+    # Qt creates the APK/AAB targets itself (apk and aab).
+
+    # The package is signed where the environment has the key, read by androiddeployqt as
+    # the package is built: QT_ANDROID_KEYSTORE_PATH, QT_ANDROID_KEYSTORE_ALIAS,
+    # QT_ANDROID_KEYSTORE_STORE_PASS and QT_ANDROID_KEYSTORE_KEY_PASS. Whether to sign is
+    # decided here, as the project is configured.
+    if(NOT DEFINED QT_ANDROID_SIGN_APK AND NOT "$ENV{QT_ANDROID_KEYSTORE_PATH}" STREQUAL "")
+        set(QT_ANDROID_SIGN_APK ON)
+    endif()
+    if(QT_ANDROID_SIGN_APK)
+        message(STATUS "Android: the package is signed")
+    elseif(CMAKE_BUILD_TYPE STREQUAL Release)
+        message(
+            WARNING
+                "Android: QT_ANDROID_KEYSTORE_PATH is not set, the release package is not signed and can not be installed"
+        )
+    endif()
+
+    # the package named as those of other platforms:
+    # APX_Ground_Control-11.2.34-android-aarch64.apk
+    string(REPLACE " " "_" apk_name "${PROJECT_DESCRIPTION}")
+    set(apk_name "${apk_name}-${PROJECT_VERSION}-android-${CMAKE_SYSTEM_PROCESSOR}.apk")
+
+    add_custom_target(
+        deploy_package
+        COMMAND ${CMAKE_COMMAND} -E rm -Rf ${APX_DEPLOY_DIR}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${APX_DEPLOY_DIR}
+        COMMAND
+            ${CMAKE_COMMAND} -E copy
+            "$<TARGET_PROPERTY:${PROJECT_NAME},BINARY_DIR>/android-build/${PROJECT_NAME}.apk"
+            "${APX_DEPLOY_DIR}/${apk_name}"
+        COMMENT "Creating APK ${apk_name}..."
+        VERBATIM
+    )
+    # the target of Qt, created later with the application
+    add_dependencies(deploy_package apk)
+
+    return()
+endif()
+
 if(CMAKE_BUILD_TYPE STREQUAL Release)
     add_custom_target(
         deploy_bundle

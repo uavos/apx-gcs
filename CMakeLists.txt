@@ -67,7 +67,16 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
 # Qt should be found in PATH
-find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2)
+find_package(
+    Qt6
+    REQUIRED
+    COMPONENTS Bluetooth Concurrent Core Core5Compat Location Multimedia Network OpenGL
+               Positioning PrintSupport Qml Quick QuickControls2 QuickWidgets SerialPort Sql Svg
+               TextToSpeech Widgets Xml
+)
+if(ANDROID)
+    qt_policy(SET QTP0002 NEW)
+endif()
 get_filename_component(QT_DIR "${Qt6Core_DIR}/../../.." ABSOLUTE)
 message(STATUS "Qt6 found in ${QT_DIR}")
 
@@ -81,9 +90,17 @@ include(apx_gcs_meta)
 include(apx_gcs_install)
 include(apx_gcs_deploy)
 
-apx_use_module("main")
-
 add_subdirectory("src/Plugins")
+
+if(ANDROID)
+    get_property(apx_android_plugins GLOBAL PROPERTY APX_PLUGINS)
+    list(JOIN apx_android_plugins "," apx_android_plugin_names)
+    target_compile_definitions(
+        lib.ApxCore PRIVATE APX_ANDROID_PLUGIN_NAMES="${apx_android_plugin_names}"
+    )
+endif()
+
+apx_use_module("main")
 
 apx_metadata_generate()
 

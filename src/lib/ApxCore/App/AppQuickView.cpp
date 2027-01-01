@@ -45,9 +45,13 @@ AppQuickView::AppQuickView(const QString &name, const QString &title, QWindow *p
 
     setResizeMode(QQuickView::SizeRootObjectToView);
 
+#ifdef Q_OS_ANDROID
+    setGeometry(screen()->geometry());
+#else
     const QRect &r = screen()->geometry();
     setWidth(r.width() / 2);
     setHeight(r.height() / 2);
+#endif
     setMinimumSize(QSize(64, 64));
 
     _saveStateTimer.setSingleShot(true);
@@ -69,6 +73,9 @@ AppQuickView::AppQuickView(const QString &name, const QString &title, QWindow *p
 
 void AppQuickView::saveState()
 {
+#ifdef Q_OS_ANDROID
+    return;
+#endif
     _saveStateTimer.start();
 }
 void AppQuickView::saveStateDo()
@@ -91,6 +98,11 @@ void AppQuickView::saveStateDo()
 
 void AppQuickView::restoreState()
 {
+#ifdef Q_OS_ANDROID
+    showFullScreen();
+    raise();
+    return;
+#endif
     QSettings s;
     s.beginGroup("windows");
     setGeometry(s.value(objectName() + "_geometry", geometry()).toRect());

@@ -28,7 +28,7 @@ function(apx_keychain target)
         set(BUILD_TESTING OFF)
         set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-        if(UNIX AND NOT APPLE)
+        if(UNIX AND NOT APPLE AND NOT ANDROID)
             find_package(PkgConfig QUIET)
             if(PkgConfig_FOUND)
                 pkg_check_modules(APX_LIBSECRET QUIET libsecret-1>=0.18.0)
@@ -69,7 +69,7 @@ function(apx_keychain target)
     endif()
 
     target_link_libraries(${target} PRIVATE qt6keychain)
-    if(APX_LIBSECRET_LIBRARY_DIRS)
+    if(NOT ANDROID AND APX_LIBSECRET_LIBRARY_DIRS)
         # libsecret out of the linker's own paths
         target_link_directories(${target} PRIVATE ${APX_LIBSECRET_LIBRARY_DIRS})
     endif()

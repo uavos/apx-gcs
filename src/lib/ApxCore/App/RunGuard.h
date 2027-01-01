@@ -37,11 +37,13 @@ public:
     void release();
 
 private:
+#ifndef Q_OS_ANDROID
     const QString memLockKey;
     const QString sharedmemKey;
 
     QSharedMemory sharedMem;
     QSystemSemaphore memLock;
+#endif
 
     Q_DISABLE_COPY(RunGuard)
 };

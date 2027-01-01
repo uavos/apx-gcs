@@ -38,9 +38,12 @@ AppPlugins::AppPlugins(Fact *f_enabled, QObject *parent)
             sx.remove(k);
     }
 
+#ifndef Q_OS_ANDROID
+    // there is no plugin test tool in the Android package
     if (!check_tool.exists()) {
         qWarning() << "missing tool" << check_tool.absoluteFilePath();
     }
+#endif
 }
 AppPlugins::~AppPlugins()
 {
@@ -112,6 +115,12 @@ void AppPlugins::load(const QStringList &names)
     pluginsDir.refresh();
     //apxDebug()<<pluginsDir;
     for (const auto fileName : pluginsDir.entryList(filters, QDir::Files | QDir::Dirs)) {
+#ifdef Q_OS_ANDROID
+        static const QStringList builtInPlugins = QStringLiteral(APX_ANDROID_PLUGIN_NAMES)
+                                                      .split(',', Qt::SkipEmptyParts);
+        if (!builtInPlugins.contains(pluginName(fileName)))
+            continue;
+#endif
         //apxDebug()<<fileName;
         allFiles.append(pluginsDir.absoluteFilePath(fileName));
     }

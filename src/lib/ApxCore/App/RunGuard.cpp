@@ -39,6 +39,11 @@ QString generateKeyHash(const QString &key, const QString &salt)
 } // namespace
 
 RunGuard::RunGuard(const QString &key)
+#ifdef Q_OS_ANDROID
+{
+    Q_UNUSED(key)
+}
+#else
     : memLockKey(generateKeyHash(key, "_memLockKey"))
     , sharedmemKey(generateKeyHash(key, "_sharedmemKey"))
     , sharedMem(sharedmemKey)
@@ -51,6 +56,7 @@ RunGuard::RunGuard(const QString &key)
     }
     memLock.release();
 }
+#endif
 
 RunGuard::~RunGuard()
 {
@@ -59,6 +65,9 @@ RunGuard::~RunGuard()
 
 bool RunGuard::isAnotherRunning()
 {
+#ifdef Q_OS_ANDROID
+    return false;
+#else
     if (sharedMem.isAttached())
         return false;
 
@@ -69,10 +78,14 @@ bool RunGuard::isAnotherRunning()
     memLock.release();
 
     return isRunning;
+#endif
 }
 
 bool RunGuard::tryToRun()
 {
+#ifdef Q_OS_ANDROID
+    return true;
+#else
     if (isAnotherRunning()) // Extra check
         return false;
 
@@ -85,12 +98,15 @@ bool RunGuard::tryToRun()
     }
 
     return true;
+#endif
 }
 
 void RunGuard::release()
 {
+#ifndef Q_OS_ANDROID
     memLock.acquire();
     if (sharedMem.isAttached())
         sharedMem.detach();
     memLock.release();
+#endif
 }
