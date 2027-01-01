@@ -90,7 +90,8 @@ Item {
             if(!control.host || !control.placed) return
             control.host.viewCenter = center
             control.host.viewZoom = zoomLevel
-            areaTimer.restart()
+            // not started anew: a camera that never rests would never have it told
+            if(!areaTimer.running) areaTimer.start()
         }
 
         // A click on a mark chooses its item. A click on the ground is a click on the flat map
