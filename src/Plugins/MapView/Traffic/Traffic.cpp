@@ -1018,12 +1018,16 @@ void Traffic::updateTracks(const QList<Aircraft> &list)
                            qint32(qRound(a.coordinate.longitude() * 1e7)),
                            float(a.onGround ? qQNaN() : a.altM())};
         if (!t.points.isEmpty()) {
-            // flat distance, good enough for a step
+            // flat distance, good enough for a step; and the climb: a helicopter or a balloon
+            // may go up where it is
             const auto &l = t.points.constLast();
             const double m = 1e-7 * 111320.0;
             const double dy = (p.lat - l.lat) * m;
             const double dx = (p.lon - l.lon) * m * qCos(qDegreesToRadians(p.lat * 1e-7));
-            if (dx * dx + dy * dy < double(t.step) * t.step)
+            const bool known = !qIsNaN(p.alt);
+            const double dz = known && !qIsNaN(l.alt) ? p.alt - l.alt : 0;
+            // an altitude told for the first time, or no more, is a point of the path too
+            if (known == !qIsNaN(l.alt) && dx * dx + dy * dy + dz * dz < double(t.step) * t.step)
                 continue;
         }
         t.points.append(p);
