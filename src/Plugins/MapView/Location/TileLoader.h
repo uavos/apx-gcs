@@ -63,6 +63,13 @@ public:
     Fact *f_pmtiles;
     Fact *f_pmtiles_add;
     Fact *f_pmtiles_files; // paths of the files, kept with the settings
+    Fact *f_pmtiles_folder;
+    Fact *f_pmtiles_folders; // paths of the folders, kept with the settings
+
+    // maps of the tile servers the user gave the address of
+    Fact *f_servers;
+    Fact *f_servers_add;
+    Fact *f_servers_list; // the servers, kept with the settings
 
     // map settings, set by the map view
     // names not known are resolved to what there is: the first provider, its first type
@@ -112,6 +119,8 @@ public:
             .toUpper();
     }
     static auto cachePath() { return AppDirs::storage().absoluteFilePath("maps"); }
+    // tiles to be removed are moved here first; no provider has a name with a dot
+    static auto removedPath() { return cachePath() + "/.removed"; }
 
 protected:
     void updateStatus();
@@ -127,6 +136,15 @@ private:
     void setKey(QString name, QString key);
     void loadKey();
     const TileMap &map() const { return _maps.at(_map); }
+    // A map more: its index, -1 when there is no place for it. The place of a map taken away
+    // is given again when there is no other.
+    int addMap(const TileMap &tmap, const QList<QSharedPointer<PMTiles>> &archives = {});
+    // a map taken away: its index stays, see TileMap::hidden
+    void dropMap(int map);
+    // a provider name nobody has, made of any text; those kept for the files and folders
+    // that are not there now are taken too
+    bool providerTaken(const QString &name) const;
+    QString freeProvider(const QString &text, const QString &fallback) const;
     // why no tile of the map can be asked: a key or an address not set
     QString locked(const TileMap &map) const;
     // folder the tiles of the map are kept in: maps/<provider>/<ProviderType>
@@ -182,7 +200,8 @@ private:
 
     // Maps in PMTiles files: each file is a provider of its own, named as the file.
     // Its tiles are read from the file, with no connection too, and not kept anywhere else.
-    QHash<int, QSharedPointer<PMTiles>> _files; // by map
+    // A folder of files is one map: a tile is of the first of its files that has it
+    QHash<int, QList<QSharedPointer<PMTiles>>> _files; // by map
     QHash<QString, int> _filePaths;             // map by path
     QHash<QString, Fact *> _fileFacts;
     // the provider name a file was given is kept with its path: the same after a restart,
@@ -195,6 +214,82 @@ private:
     void removeFile(const QString &path);
     // entry of a file in the menu, with its removal
     void addFileFact(const QString &path, const QString &title, const QString &status);
+    // paths kept with the settings, each with the provider name it was given
+    static QStringList listPaths(Fact *list, QHash<QString, QString> *names);
+    static QString listValue(const QStringList &paths, const QHash<QString, QString> &names);
+    // a file opened to read tiles from, none when it is no map.
+    // status is what the file is, or why it is no map
+    static QSharedPointer<PMTiles> openFile(const QString &path, QString *status);
+
+    // Folders of PMTiles files: a folder is a provider, named as the folder, with one map
+    // of all the files in it, as if they were one file. Where the files overlap the tile is
+    // of the first by name. Files put there and taken from there later are read with no
+    // restart.
+    struct FolderFile
+    {
+        QSharedPointer<PMTiles> archive; // none: the file is no map
+        QString stamp;                   // size and time of the file as it was read
+        QString status;                  // what the file is, or why it is no map
+    };
+    struct Folder
+    {
+        QString provider;
+        Fact *fact{};
+        int map{-1};                      // -1: no file of it is a map
+        QHash<QString, FolderFile> files; // by path
+    };
+    QHash<QString, Folder> _folders;      // by path
+    QHash<QString, QString> _folderNames; // provider names, by path
+    QFileSystemWatcher _watcher;
+    QTimer _scanTimer; // files are read once they are written to no more
+    QTimer _absentTimer; // runs while a folder is not there
+    void watchAbsent();
+    QStringList folderPaths();
+    void setFolderPaths(const QStringList &paths);
+    bool scanFolder(const QString &path);
+
+    // Tile servers of the user: a server is a provider under the name given, with the map
+    // type "map". Tiles are asked by the address given, see TileMaps::address.
+    struct Server
+    {
+        QString name;
+        QString address;
+        QString over; // address of the tiles drawn over the map, may be empty
+        int zoom{};
+        QString credit;
+
+        bool operator==(const Server &other) const
+        {
+            return name == other.name && address == other.address && over == other.over
+                   && zoom == other.zoom && credit == other.credit;
+        }
+    };
+    struct ServerFields
+    {
+        Fact *address;
+        Fact *over;
+        Fact *zoom;
+        Fact *credit;
+    };
+    QHash<QString, int> _serverMaps;            // map by name
+    QHash<QString, Fact *> _serverFacts;        // entry in the menu by name
+    QHash<QString, ServerFields> _serverFields; // by name
+    Fact *f_servers_name;                       // the form of a server to add
+    ServerFields _serverForm;
+    bool _serverShown{}; // fields are set by us, not edited
+    QList<Server> servers() const;
+    void setServers(const QList<Server> &list);
+    static ServerFields serverFields(Fact *parent);
+    static Server serverOf(const QString &name, const ServerFields &fields);
+    void showServer(const Server &server, const ServerFields &fields);
+    // what is wrong with a server, empty when its tiles can be asked
+    static QString serverError(const Server &server);
+    // the map of a server; false when the server is not one to ask
+    bool serverMap(const Server &server, TileMap *tmap) const;
+    void addServerFact(const Server &server);
+    void serverEdited(const QString &name);
+    // tiles kept of an address that is asked no more
+    void removeKept(const QString &path);
 
     // Tiles kept on disk are held to the limit, each provider apart:
     // over it, those looked at the longest ago are removed
@@ -276,8 +371,12 @@ private:
     QHash<quint64, qint64> _refreshTried; // [ms] since epoch, not tried again at once
     static bool network(const TileMap &map)
     {
-        return map.kind == TileMap::Address || map.kind == TileMap::Esri || map.kind == TileMap::Google;
+        return (map.kind == TileMap::Address && !map.local) || map.kind == TileMap::Esri
+               || map.kind == TileMap::Google;
     }
+    // an image as the map view reads it: WebP and AVIF made PNG, where the system reads them.
+    // Empty when the data is no image
+    static QByteArray readable(const QByteArray &data);
 
     // Tiles are kept where the loader always kept them:
     //   maps/<provider>/<ProviderType>/<version>/<zoom>/<tile>.jpg
@@ -294,6 +393,11 @@ private slots:
 
     void pickFile();
     void syncFiles();
+    void pickFolder();
+    void syncFolders();
+    void scanFolders();
+    void addServer();
+    void syncServers();
     void trimCaches();
 
     // answers of a plugin that gives the tiles of its maps
