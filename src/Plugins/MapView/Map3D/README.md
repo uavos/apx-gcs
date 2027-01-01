@@ -88,7 +88,17 @@ with:
 - `ui.map3d.setLine(name, path, color, width)`: a line in the scene, drawn as the lines of the
   mission are (hidden behind the ground, kept above it): a path of coordinates with altitudes
   above the sea. A line of the same name is replaced, an empty path removes it; the lines are
-  kept while the view comes and goes.
+  kept while the view comes and goes;
+- `ui.map3d.setShape(name, parts)`: a shape for the bodies of the plugin. The 3D map knows
+  nothing of what a plugin shows: the plugin gives the shapes, in triangles. A shape is a list
+  of parts, each `{points, from, shade}`: `points` are the corners of the triangles, three
+  numbers each (x to the right, y ahead, z up, the whole shape about 2 units across), `from`
+  is a point inside the part (its sides look away from it, for the light), `shade` is how
+  light the part is in the colour of its body, 0..1;
+- `ui.map3d.setModels(name, list)`: the bodies in the scene, a list of
+  `{shape, lat, lon, hmsl, yaw, color, scale}`. A body of scale 1 is as large on the screen as
+  the aircraft of the unit, at any distance; the bodies are lit as it is and are hidden behind
+  the ground. A list of the same name is replaced, an empty one removes it.
 
 The Traffic plugin draws its aircraft so, and the path of the one chosen
 (`TrafficMap3DLayer.qml`).

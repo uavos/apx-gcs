@@ -336,6 +336,7 @@ Map3DView::Map3DView(QQuickItem *parent)
     aircraft.vertices = aircraftMesh();
     aircraft.revision = 1;
     aircraft.flat = true;
+    m_frame.mesh[Map3DFrame::Models].flat = true;
 }
 
 QQuickRhiItemRenderer *Map3DView::createRenderer()
@@ -779,6 +780,104 @@ void Map3DView::removeLine(const QString &name)
         return;
     m_layersDirty = true;
     refresh();
+}
+
+void Map3DView::setShape(const QString &name, const QVariantList &parts)
+{
+    MeshBuilder mesh;
+    for (const auto &v : parts) {
+        const auto part = v.toMap();
+        const auto points = part.value("points").toList();
+        const auto f = part.value("from").toList();
+        const QVector3D from(f.value(0).toFloat(), f.value(1).toFloat(), f.value(2).toFloat());
+        const float k = qBound(0.f, part.value("shade", 1).toFloat(), 1.f);
+        const QColor color = QColor::fromRgbF(k, k, k);
+        for (qsizetype i = 0; i + 9 <= points.size(); i += 9) {
+            QVector3D p[3];
+            for (int j = 0; j < 3; ++j)
+                p[j] = QVector3D(points.at(i + j * 3).toFloat(), points.at(i + j * 3 + 1).toFloat(), points.at(i + j * 3 + 2).toFloat());
+            mesh.face(p[0], p[1], p[2], from, color);
+        }
+    }
+    if (mesh.data.isEmpty()) {
+        if (!m_shapes.remove(name))
+            return;
+    } else {
+        m_shapes.insert(name, mesh.data);
+    }
+    refresh();
+}
+
+void Map3DView::setModels(const QString &name, const QVariantList &list)
+{
+    QList<Model> models;
+    models.reserve(list.size());
+    for (const auto &v : list) {
+        const auto m = v.toMap();
+        const double lat = m.value("lat", qQNaN()).toDouble(), lon = m.value("lon", qQNaN()).toDouble();
+        const double h = m.value("hmsl", qQNaN()).toDouble();
+        if (std::isnan(lat) || std::isnan(lon) || std::isnan(h))
+            continue;
+        QColor color = m.value("color").value<QColor>();
+        if (!color.isValid())
+            color = Qt::white;
+        const double scale = m.value("scale", 1).toDouble();
+        models.append({m.value("shape").toString(), mercX(lon), mercY(lat), float(h),
+                       float(m.value("yaw").toDouble()), float(scale > 0 ? scale : 1), color});
+    }
+    if (models.isEmpty()) {
+        if (!m_models.remove(name))
+            return;
+    } else {
+        m_models.insert(name, models);
+    }
+    refresh();
+}
+
+// The bodies are put together for every frame: each is as large as its distance asks.
+// Those out of the picture are left out
+void Map3DView::buildModels(double k, double ex)
+{
+    auto &mesh = m_frame.mesh[Map3DFrame::Models];
+    QByteArray data;
+    const int floats = MeshVertexSize / sizeof(float);
+    for (const auto &models : std::as_const(m_models)) {
+        for (const auto &model : models) {
+            // a shape not given yet is drawn when it is
+            const auto shape = m_shapes.constFind(model.shape);
+            if (shape == m_shapes.constEnd())
+                continue;
+            const int count = shape->size() / MeshVertexSize;
+            const float *src = reinterpret_cast<const float *>(shape->constData());
+            const QVector3D pos((model.x - m_tx) * k, (model.y - m_ty) * k, model.h * ex);
+            const QVector4D clip = m_frame.viewProjFlat * QVector4D(pos, 1);
+            const float margin = clip.w() * 1.2f;
+            if (clip.w() <= 0 || std::abs(clip.x()) > margin || std::abs(clip.y()) > margin)
+                continue;
+            const float size = unitScale(pos) * model.scale;
+            const float c = std::cos(qDegreesToRadians(model.yaw)), s = std::sin(qDegreesToRadians(model.yaw));
+            const float r = model.color.redF(), g = model.color.greenF(), b = model.color.blueF();
+            const int at = data.size();
+            data.resize(at + shape->size());
+            float *p = reinterpret_cast<float *>(data.data() + at);
+            const float *v = src;
+            for (int i = 0; i < count; ++i, v += floats, p += floats) {
+                // turned by the yaw: the nose to the north at zero, clockwise
+                p[0] = pos.x() + size * (v[0] * c + v[1] * s);
+                p[1] = pos.y() + size * (v[1] * c - v[0] * s);
+                p[2] = pos.z() + size * v[2];
+                p[3] = v[3] * c + v[4] * s;
+                p[4] = v[4] * c - v[3] * s;
+                p[5] = v[5];
+                p[6] = v[6] * r, p[7] = v[7] * g, p[8] = v[8] * b, p[9] = v[9];
+            }
+        }
+    }
+    if (data.isEmpty() && mesh.vertices.isEmpty())
+        return;
+    mesh.vertices = data;
+    mesh.visible = !data.isEmpty();
+    ++mesh.revision;
 }
 
 void Map3DView::rebuildLayers()
@@ -1576,6 +1675,7 @@ void Map3DView::prepare()
         m.scale(size);
         aircraft.model = m;
     }
+    buildModels(k, ex);
 
     if (m_frame.viewProj != m_lastViewProj || m_tx != m_frameTx || m_ty != m_frameTy) {
         m_lastViewProj = m_frame.viewProj;

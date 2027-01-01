@@ -74,7 +74,7 @@ struct Map3DFrame
         bool flat{};
         bool visible{};
     };
-    enum { ZoneBodies, Curtain, Aircraft, MeshCount };
+    enum { ZoneBodies, Curtain, Aircraft, Models, MeshCount };
     Mesh mesh[MeshCount];
 };
 
@@ -204,6 +204,20 @@ public:
     // same name is replaced, an empty path removes it
     Q_INVOKABLE void setLine(const QString &name, const QVariantList &path, const QColor &color, double width = 1.5);
     Q_INVOKABLE void removeLine(const QString &name);
+    // Bodies of other plugins in the scene. The view knows nothing of what they are: a plugin
+    // gives the shapes it has, and tells where a body of which shape is put.
+    // A shape is a list of parts, each a map with
+    //   points   the corners of its triangles, three numbers each: x to the right, y ahead,
+    //            z up; the whole shape about 2 units across
+    //   from     a point inside the part, three numbers: its sides look away from it
+    //   shade    0..1, how light the part is in the colour of its body
+    // A shape of the same name is replaced, an empty one removes it
+    Q_INVOKABLE void setShape(const QString &name, const QVariantList &parts);
+    // The bodies: a list of maps, each with shape, lat, lon, hmsl [m], yaw [deg], color and
+    // scale (1 when not given). A body of scale 1 is as large as the aircraft of the unit is
+    // drawn, whatever the distance. A list of the same name is replaced, an empty one
+    // removes it
+    Q_INVOKABLE void setModels(const QString &name, const QVariantList &list);
 
 signals:
     void tileLoaderChanged();
@@ -330,6 +344,18 @@ private:
         float width;
     };
     QMap<QString, Line> m_layerLines;
+    struct Model
+    {
+        QString shape;
+        double x, y; // on the plane
+        float h;     // above the sea [m]
+        float yaw;   // [deg]
+        float scale;
+        QColor color;
+    };
+    QMap<QString, QList<Model>> m_models;
+    QHash<QString, QByteArray> m_shapes; // vertices in shades of grey: coloured as a body is put
+    void buildModels(double k, double ex);
     double m_layersX{};
     double m_layersY{};
     bool m_layersDirty{};

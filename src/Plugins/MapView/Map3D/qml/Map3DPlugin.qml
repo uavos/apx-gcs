@@ -70,6 +70,11 @@ AppPlugin {
     //   project(lat, lon, hmsl)   place of a point on this item: x, y, and z > 0 when it
     //                             is in front of the camera
     //   groundHeight(lat, lon)    height of the ground above the sea [m], NaN while not known
+    //   setShape(name, parts)     a shape for the bodies of the plugin, in triangles:
+    //                             see Map3DView::setShape
+    //   setModels(name, list)     bodies in the scene: a list of
+    //                             {shape, lat, lon, hmsl, yaw, color, scale}; an empty
+    //                             list removes them
     //   setLine(name, path, color, width)   a line in the scene: a path of coordinates with
     //                             altitudes above the sea, kept while the view comes and
     //                             goes; an empty path removes it
@@ -102,10 +107,30 @@ AppPlugin {
             if(lines[name]) view.setLine(name, path, lines[name].color, lines[name].width)
             else view.removeLine(name)
         }
+        // Bodies of a plugin in the scene, of the shapes it gives: the 3D map knows nothing
+        // of what they are. Kept as the lines are
+        property var shapes: ({})
+        function setShape(name, parts)
+        {
+            if(parts && parts.length > 0) shapes[name] = parts
+            else delete shapes[name]
+            if(view) view.setShape(name, shapes[name] ? parts : [])
+        }
+        property var models: ({})
+        function setModels(name, list)
+        {
+            if(list && list.length > 0) models[name] = list
+            else delete models[name]
+            if(view) view.setModels(name, models[name] ? list : [])
+        }
         onViewChanged: {
             if(!view) return
             for(var name in lines)
                 view.setLine(name, lines[name].path, lines[name].color, lines[name].width)
+            for(var s in shapes)
+                view.setShape(s, shapes[s])
+            for(var m in models)
+                view.setModels(m, models[m])
         }
 
         Component.onCompleted: application.registerUiComponent(layers, "map3d")

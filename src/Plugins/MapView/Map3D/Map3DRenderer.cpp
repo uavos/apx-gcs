@@ -525,6 +525,7 @@ void Map3DRenderer::render(QRhiCommandBuffer *cb)
         }
     }
 
+    drawMesh(Map3DFrame::Models, 0);
     drawMesh(Map3DFrame::Aircraft, 0);
 
     cb->endPass();
