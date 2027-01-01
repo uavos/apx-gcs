@@ -282,10 +282,27 @@ AppPlugin {
                                         id: grid
                                         spacing: win.gap
                                         flow: content.mode === 1 ? Grid.TopToBottom : Grid.LeftToRight
-                                        columns: content.mode === 1 ? -1
-                                               : content.mode === 2 ? prefs.columns
-                                               : content.fitColumns
-                                        rows: content.mode === 1 ? content.fitRows : -1
+                                        // Either the columns or the rows are set, the other is found
+                                        // by the grid. Set one after another, not with two bindings:
+                                        // the rows of one view and the columns of the next one, both
+                                        // there for a moment, may have no room for all the numbers.
+                                        readonly property int wantColumns: content.mode === 1 ? -1
+                                                                         : content.mode === 2 ? prefs.columns
+                                                                         : content.fitColumns
+                                        readonly property int wantRows: content.mode === 1 ? content.fitRows : -1
+                                        function shape()
+                                        {
+                                            if (wantColumns < 0) {
+                                                columns = -1
+                                                rows = wantRows
+                                            } else {
+                                                rows = -1
+                                                columns = wantColumns
+                                            }
+                                        }
+                                        onWantColumnsChanged: shape()
+                                        onWantRowsChanged: shape()
+                                        Component.onCompleted: shape()
                                         Repeater {
                                             model: numbersModel
                                             onItemAdded: (index, item) => {
