@@ -1032,9 +1032,10 @@ void Traffic::updateTracks(const QList<Aircraft> &list)
         }
         t.points.append(p);
         if (t.points.size() > track_points_max) {
-            // every second point is left, the last one among them
+            // every second point is left: the first and the last one among them, the number
+            // of points is odd here
             int n = 0;
-            for (int i = 1; i < t.points.size(); i += 2)
+            for (int i = 0; i < t.points.size(); i += 2)
                 t.points[n++] = t.points.at(i);
             t.points.resize(n);
             t.step *= 2;
