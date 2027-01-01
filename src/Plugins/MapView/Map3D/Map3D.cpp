@@ -160,6 +160,9 @@ void Map3D::bindUnit()
                 // the marks of the checks, see rebuild()
                 connect(wp, &Fact::optsChanged, m_watcher, later);
             }
+            // the label is its title: the radius and the direction of the loiter are told in it
+            if (qobject_cast<Poi *>(item))
+                connect(item, &Fact::titleChanged, m_watcher, later);
             if (auto rw = qobject_cast<Runway *>(item)) {
                 connect(rw, &Runway::endPointChanged, m_watcher, later);
                 connect(rw, &Runway::appPointChanged, m_watcher, later);
