@@ -326,7 +326,9 @@ Map3DView::Map3DView(QQuickItem *parent)
             m_routeTimer.start();
         m_settleTimer.start();
         m_unitDirty = true;
+        m_unitHeights = true;
         m_layersDirty = !m_layerLines.isEmpty();
+        m_layersHeights = m_layersDirty;
         refresh();
     });
 
@@ -673,6 +675,10 @@ QVector4D Map3DView::unitMark()
 void Map3DView::rebuildUnit()
 {
     m_unitDirty = false;
+    // heights loaded since: the ground of every point is looked up again, a finer one may be
+    // known now. What is not known any more stays as it was
+    const bool heights = m_unitHeights;
+    m_unitHeights = false;
     LineBuilder lines;
     MeshBuilder curtain;
 
@@ -693,7 +699,8 @@ void Map3DView::rebuildUnit()
         for (auto &p : m_trackPoints) {
             // the ground may get known after the point was flown over
             float pg;
-            if (std::isnan(p.ground) && m_terrain->height(p.x, p.y, &pg, true))
+            const bool unknown = std::isnan(p.ground);
+            if ((unknown || heights) && m_terrain->height(p.x, p.y, &pg, unknown))
                 p.ground = pg;
             // not under the ground, as the aircraft; on it when the height was not told
             float ph = p.h;
@@ -777,6 +784,9 @@ void Map3DView::removeLine(const QString &name)
 void Map3DView::rebuildLayers()
 {
     m_layersDirty = false;
+    // as for the path flown, see rebuildUnit()
+    const bool heights = m_layersHeights;
+    m_layersHeights = false;
     LineBuilder lines;
     bool first = true;
     for (auto &line : m_layerLines) {
@@ -790,7 +800,8 @@ void Map3DView::rebuildLayers()
         for (auto &p : line.points) {
             // the ground may get known after the line was given
             float g;
-            if (std::isnan(p.ground) && m_terrain->height(p.x, p.y, &g, true))
+            const bool unknown = std::isnan(p.ground);
+            if ((unknown || heights) && m_terrain->height(p.x, p.y, &g, unknown))
                 p.ground = g;
             float h = p.h;
             if (!std::isnan(p.ground))

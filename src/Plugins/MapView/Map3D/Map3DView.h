@@ -315,6 +315,7 @@ private:
     double m_unitX{};
     double m_unitY{};
     bool m_unitDirty{};
+    bool m_unitHeights{}; // heights loaded since the path was built
     void placeUnit();
     void rebuildUnit();
     double unitHeight();
@@ -332,6 +333,7 @@ private:
     double m_layersX{};
     double m_layersY{};
     bool m_layersDirty{};
+    bool m_layersHeights{};
     void rebuildLayers();
 
     void refresh();
