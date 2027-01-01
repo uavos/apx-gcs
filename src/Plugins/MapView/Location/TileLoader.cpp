@@ -1434,7 +1434,7 @@ void TileLoader::sourceDown(int map, const QString &reason, bool refused)
         apxConsoleW() << tr("Map tiles not loaded").append(':') << _maps.at(map).id() << reason;
     }
     if (map == _map)
-        emit mapInfoChanged();
+        emit mapInfoChanged(); // the notice
 }
 
 void TileLoader::sourceUp(int map)
@@ -1442,7 +1442,7 @@ void TileLoader::sourceUp(int map)
     if (!_down.remove(map))
         return;
     if (map == _map)
-        emit mapInfoChanged(); // the notice
+        emit mapInfoChanged();
 }
 
 // tiles on disk: those looked at are kept and shown from there after, with no connection too

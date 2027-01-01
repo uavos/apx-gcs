@@ -75,6 +75,7 @@ AppPlugin {
     //   setModels(name, list)     bodies in the scene: a list of
     //                             {shape, lat, lon, hmsl, yaw, color, scale}; an empty
     //                             list removes them
+    //   deselectItems()           no item of the mission is left chosen
     //   setLine(name, path, color, width)   a line in the scene: a path of coordinates with
     //                             altitudes above the sea, kept while the view comes and
     //                             goes; an empty path removes it
@@ -131,6 +132,12 @@ AppPlugin {
                 view.setShape(s, shapes[s])
             for(var m in models)
                 view.setModels(m, models[m])
+        }
+
+        // no item of the mission is left chosen: for a plugin that has a choice of its own
+        function deselectItems()
+        {
+            if(plugin.fact) plugin.fact.deselectItems()
         }
 
         Component.onCompleted: application.registerUiComponent(layers, "map3d")

@@ -89,6 +89,19 @@ Item {
     }
     Component.onDestruction: if(map3d) map3d.setModels("traffic", [])
 
+    // One choice on the map at a time, as on the flat map (TrafficMapItems.qml): an aircraft
+    // pinned leaves no item of the mission chosen
+    Connections {
+        target: layer3d.traffic
+        enabled: layer3d.shown
+        function onSelectedChanged()
+        {
+            if(!layer3d.traffic.selected) return
+            layer3d.map3d.deselectItems()
+            if(ui.map && ui.map.selectedObject) ui.map.selectedObject = null
+        }
+    }
+
     // a click anywhere else (the ground, the sky, a mark of the mission) drops the choice
     Connections {
         target: layer3d.view

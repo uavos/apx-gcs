@@ -98,7 +98,9 @@ with:
 - `ui.map3d.setModels(name, list)`: the bodies in the scene, a list of
   `{shape, lat, lon, hmsl, yaw, color, scale}`. A body of scale 1 is as large on the screen as
   the aircraft of the unit, at any distance; the bodies are lit as it is and are hidden behind
-  the ground. A list of the same name is replaced, an empty one removes it.
+  the ground. A list of the same name is replaced, an empty one removes it;
+- `ui.map3d.deselectItems()`: no item of the mission is left chosen, for a plugin that has a
+  choice of its own.
 
 The Traffic plugin draws its aircraft so, and the path of the one chosen
 (`TrafficMap3DLayer.qml`).
