@@ -69,6 +69,9 @@ Item {
         case GroundControl.Layout.Notifications:
             plugin.parent=notifications
             return true
+        case GroundControl.Layout.Corner:
+            plugin.parent=corner
+            return true
         }
         return false
     }
@@ -222,6 +225,12 @@ Item {
         anchors.topMargin: taskbar.height+margins
         Item {
             Layout.fillHeight: true
+        }
+        RowLayout {
+            // small controls of the main view: in the corner, a panel opened comes under them
+            id: corner
+            Layout.alignment: Qt.AlignRight | Qt.AlignBottom
+            spacing: Style.spacing
         }
         Repeater {
             model: pluginsModel

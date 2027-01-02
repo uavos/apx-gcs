@@ -193,6 +193,9 @@ TileLoader::TileLoader(Fact *parent)
     connect(this, &Fact::actionsUpdated, this, listed);
     listed();
 
+    // another map has credits and a notice of its own
+    connect(this, &TileLoader::mapChanged, this, &TileLoader::mapInfoChanged);
+
     // tiles not drawn while offline are asked when online again
     connect(f_offline, &Fact::valueChanged, this, [this]() {
         if (f_offline->value().toBool())
@@ -443,7 +446,7 @@ void TileLoader::viewportReply()
     _viewportMap = m;
     _viewportCopyright = copyright;
     if (m == _map)
-        emit mapChanged();
+        emit mapInfoChanged(); // the same map and tiles: its credits only
 }
 
 // maps in PMTiles files
@@ -690,6 +693,7 @@ bool TileLoader::addFile(const QString &path)
     tmap.source = path;
     tmap.attribution = archive->attribution();
     tmap.maxZoom = archive->maxZoom();
+    tmap.minZoom = archive->minZoom();
     tmap.keep = TileKeep::None; // the file is the tiles kept
     tmap.night = false;
 
@@ -917,6 +921,7 @@ bool TileLoader::scanFolder(const QString &path)
     // the map is as deep as the deepest of them, the others are shown enlarged past theirs.
     QList<QSharedPointer<PMTiles>> archives;
     int zoom = 0;
+    int least = 32; // no tiles of the zooms below in any of them
     QStringList credits;
     for (const auto &file : std::as_const(found)) {
         const auto archive = folder.files.value(file).archive;
@@ -924,6 +929,7 @@ bool TileLoader::scanFolder(const QString &path)
             continue;
         archives.append(archive);
         zoom = qMax(zoom, archive->maxZoom());
+        least = qMin(least, archive->minZoom());
         if (!archive->attribution().isEmpty() && !credits.contains(archive->attribution()))
             credits.append(archive->attribution());
     }
@@ -961,6 +967,7 @@ bool TileLoader::scanFolder(const QString &path)
         // the same map, of other files: what was read of those before is dropped
         _files.insert(folder.map, archives);
         _maps[folder.map].maxZoom = zoom;
+        _maps[folder.map].minZoom = least;
         _maps[folder.map].attribution = credits.join(", ");
         reset();
         if (folder.map == _map)
@@ -976,6 +983,7 @@ bool TileLoader::scanFolder(const QString &path)
     tmap.source = path;
     tmap.attribution = credits.join(", ");
     tmap.maxZoom = zoom;
+    tmap.minZoom = least;
     tmap.keep = TileKeep::None; // the files are the tiles kept
     tmap.night = false;
 
@@ -1426,7 +1434,7 @@ void TileLoader::sourceDown(int map, const QString &reason, bool refused)
         apxConsoleW() << tr("Map tiles not loaded").append(':') << _maps.at(map).id() << reason;
     }
     if (map == _map)
-        emit mapChanged();
+        emit mapInfoChanged(); // the notice
 }
 
 void TileLoader::sourceUp(int map)
@@ -1434,7 +1442,7 @@ void TileLoader::sourceUp(int map)
     if (!_down.remove(map))
         return;
     if (map == _map)
-        emit mapChanged();
+        emit mapInfoChanged();
 }
 
 // tiles on disk: those looked at are kept and shown from there after, with no connection too

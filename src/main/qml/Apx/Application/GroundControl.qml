@@ -41,7 +41,8 @@ Item {
     enum Layout {
         Instrument,
         Main,
-        Notifications
+        Notifications,
+        Corner
     }
     function add(item, layout, index)
     {
