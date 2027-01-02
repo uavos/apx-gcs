@@ -100,7 +100,9 @@ with:
   the aircraft of the unit, at any distance; the bodies are lit as it is and are hidden behind
   the ground. A list of the same name is replaced, an empty one removes it;
 - `ui.map3d.deselectItems()`: no item of the mission is left chosen, for a plugin that has a
-  choice of its own.
+  choice of its own;
+- `ui.map3d.itemSelected()`: a signal, an item of the mission is chosen (by its mark or
+  anywhere else): the plugin drops its own choice.
 
 The Traffic plugin draws its aircraft so, and the path of the one chosen
 (`TrafficMap3DLayer.qml`).

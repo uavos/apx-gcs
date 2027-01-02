@@ -132,6 +132,13 @@ void Map3D::bindUnit()
         if (!m_zonesTimer.isActive())
             m_zonesTimer.start();
     };
+    // an item chosen is told, see itemSelected()
+    auto chosen = [this](MissionItem *item) {
+        connect(item, &MissionItem::selectedChanged, m_watcher, [this, item]() {
+            if (item->selected())
+                emit itemSelected();
+        });
+    };
     auto mission = m_unit->f_mission;
     for (MissionGroup *group : {static_cast<MissionGroup *>(mission->f_wp),
                                 static_cast<MissionGroup *>(mission->f_rw),
@@ -150,6 +157,7 @@ void Map3D::bindUnit()
             connect(item, &MissionItem::geoPathChanged, m_watcher, later);
             connect(item, &MissionItem::coordinateChanged, m_watcher, later);
             connect(item, &MissionItem::selectedChanged, m_watcher, later);
+            chosen(item);
             // put at another place of its group: the marks name the items by their places
             connect(item, &Fact::numChanged, m_watcher, later);
             if (auto wp = qobject_cast<Waypoint *>(item)) {
@@ -185,6 +193,7 @@ void Map3D::bindUnit()
             continue;
         connect(geo, &MissionItem::coordinateChanged, m_watcher, zonesLater);
         connect(geo, &MissionItem::selectedChanged, m_watcher, zonesLater);
+        chosen(geo);
         connect(geo, &Fact::numChanged, m_watcher, zonesLater);
         connect(geo, &Fact::titleChanged, m_watcher, zonesLater);
         connect(geo, &Fact::optsChanged, m_watcher, zonesLater); // its colour

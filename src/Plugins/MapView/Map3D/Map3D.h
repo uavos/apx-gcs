@@ -66,6 +66,9 @@ public:
 signals:
     void showChanged();
     void followChanged();
+    // an item of the mission is chosen, on the map or anywhere else: told to a plugin that
+    // has a choice of its own
+    void itemSelected();
 
 private:
     Map3DScene *m_scene;

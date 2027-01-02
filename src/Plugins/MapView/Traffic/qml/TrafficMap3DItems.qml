@@ -102,7 +102,19 @@ Item {
         }
     }
 
-    // a click anywhere else (the ground, the sky, a mark of the mission) drops the choice
+    // and an item of the mission chosen leaves no aircraft pinned. Its mark takes the click
+    // itself, the view tells nothing of it: the 3D map tells of the choice
+    Connections {
+        target: layer3d.map3d
+        enabled: layer3d.shown
+        function onItemSelected()
+        {
+            layer3d.traffic.selected = ""
+            layer3d.traffic.highlighted = ""
+        }
+    }
+
+    // a click anywhere else (the ground, the sky) drops the choice
     Connections {
         target: layer3d.view
         function onClicked()

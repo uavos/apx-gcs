@@ -76,6 +76,7 @@ AppPlugin {
     //                             {shape, lat, lon, hmsl, yaw, color, scale}; an empty
     //                             list removes them
     //   deselectItems()           no item of the mission is left chosen
+    //   itemSelected()            a signal: an item of the mission is chosen
     //   setLine(name, path, color, width)   a line in the scene: a path of coordinates with
     //                             altitudes above the sea, kept while the view comes and
     //                             goes; an empty path removes it
@@ -138,6 +139,12 @@ AppPlugin {
         function deselectItems()
         {
             if(plugin.fact) plugin.fact.deselectItems()
+        }
+        // and the other way: an item of the mission is chosen, by its mark or anywhere else
+        signal itemSelected()
+        Connections {
+            target: plugin.fact
+            function onItemSelected(){ layers.itemSelected() }
         }
 
         Component.onCompleted: application.registerUiComponent(layers, "map3d")
